@@ -23,17 +23,17 @@ import { toIsoDate } from '../../utils/date.utils';
           <i class="bi bi-broadcast"></i> Theo Dõi Hàng Đợi Số
         </div>
         <h1 class="page-title">
-          {{ activeMode === 'LOOKUP' ? 'Phiếu Khám Của Tôi & Hàng Đợi' : 'Đăng Ký Lấy Số Khám Trực Tuyến' }}
+          {{ activeMode() === 'LOOKUP' ? 'Phiếu Khám Của Tôi & Hàng Đợi' : 'Đăng Ký Lấy Số Khám Trực Tuyến' }}
         </h1>
         <p class="page-subtitle">
-          {{ activeMode === 'LOOKUP'
+          {{ activeMode() === 'LOOKUP'
             ? 'Theo dõi số thứ tự của bạn, dự đoán thời gian chờ và nhận thông báo khi đến lượt khám'
             : 'Điền thông tin bên dưới để được hệ thống xếp hàng tự động trước khi tới phòng khám' }}
         </p>
       </div>
 
       <!-- MODE 1: TRA CỨU / PHIẾU CỦA TÔI -->
-      @if (activeMode === 'LOOKUP') {
+      @if (activeMode() === 'LOOKUP') {
         @if (loadingSearch()) {
           <div class="search-loading-card">
             <div class="spinner-lg"></div>
@@ -378,7 +378,7 @@ import { toIsoDate } from '../../utils/date.utils';
       }
 
       <!-- MODE 2: LẤY SỐ TRỰC TUYẾN -->
-      @if (activeMode === 'CHECKIN') {
+      @if (activeMode() === 'CHECKIN') {
         <div class="checkin-online-card">
           <h2 class="card-title"><i class="bi bi-ticket-perforated-fill text-primary"></i> Đăng Ký Lấy Số Khám Trực Tuyến</h2>
           <p class="card-subtitle">Điền thông tin bên dưới để được hệ thống xếp hàng tự động trước khi tới phòng khám</p>
@@ -1352,7 +1352,7 @@ export class QueueTrackingComponent implements OnInit {
   private readonly authService = inject(AuthService);
   private readonly notificationService = inject(NotificationService);
 
-  activeMode: 'LOOKUP' | 'CHECKIN' = 'LOOKUP';
+  readonly activeMode = signal<'LOOKUP' | 'CHECKIN'>('LOOKUP');
   showManualSearch = false;
   searchTicketNumber = '';
   readonly loadingSearch = signal(false);
@@ -1402,31 +1402,31 @@ export class QueueTrackingComponent implements OnInit {
     // Xác định chế độ theo route hiện tại
     const isMyTickets = this.router.url.includes('/my-tickets');
     if (isMyTickets) {
-      this.activeMode = 'LOOKUP';
+      this.activeMode.set('LOOKUP');
       this.loadMyActiveTicket();
     } else {
-      this.activeMode = 'CHECKIN';
+      this.activeMode.set('CHECKIN');
     }
 
     // Xử lý query params (mode & ticket)
     this.route.queryParams.subscribe(params => {
       if (params['mode'] === 'checkin') {
-        this.activeMode = 'CHECKIN';
+        this.activeMode.set('CHECKIN');
       } else if (params['mode'] === 'lookup') {
-        this.activeMode = 'LOOKUP';
+        this.activeMode.set('LOOKUP');
         this.loadMyActiveTicket();
       }
 
       if (params['ticket']) {
         this.searchTicketNumber = params['ticket'];
-        this.activeMode = 'LOOKUP';
+        this.activeMode.set('LOOKUP');
         this.searchTicket();
       }
     });
   }
 
   setMode(mode: 'LOOKUP' | 'CHECKIN'): void {
-    this.activeMode = mode;
+    this.activeMode.set(mode);
     this.errorMessage.set(null);
     if (mode === 'LOOKUP' && !this.ticketResult()) {
       this.loadMyActiveTicket();
@@ -1533,7 +1533,7 @@ export class QueueTrackingComponent implements OnInit {
           const ticketNum = res.data.ticketNumber;
           this.searchTicketNumber = ticketNum;
           this.saveTodayTicket(ticketNum);
-          this.activeMode = 'LOOKUP';
+          this.activeMode.set('LOOKUP');
           this.searchTicket();
         }
         this.submittingCheckIn.set(false);
