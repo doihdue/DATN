@@ -37,6 +37,13 @@ import { RouterLink } from '@angular/router';
         }
       </div>
 
+      @if (pollingError()) {
+        <div class="polling-warning-banner" role="status">
+          <i class="bi bi-wifi-off"></i>
+          <span>{{ pollingError() }}</span>
+        </div>
+      }
+
       <!-- Clean Simple Room Filter Bar -->
       <div class="room-filter-bar">
         <div class="room-filter-left">
@@ -1716,6 +1723,8 @@ export class QueueControlComponent implements OnInit, OnDestroy {
   listSearchQuery: string = '';
 
   private pollingTimer: any = null;
+  private overviewReqSeq = 0;
+  readonly pollingError = signal<string | null>(null);
   roomWaitingCounts = signal<Record<number, number>>({});
 
   ngOnInit(): void {
@@ -1755,9 +1764,12 @@ export class QueueControlComponent implements OnInit, OnDestroy {
 
   // Bác sĩ luôn làm việc tại phòng mình có ca trực hôm nay, không được chọn phòng khác
   private loadMyRoom(showLoading: boolean): void {
+    const reqId = ++this.overviewReqSeq;
     if (showLoading) this.loading.set(true);
     this.queueService.getMyRoomQueue().subscribe({
       next: res => {
+        if (reqId !== this.overviewReqSeq) return;
+        this.pollingError.set(null);
         if (res.success && res.data) {
           this.selectedRoomId.set(res.data.examinationRoomId);
           this.overview.set(res.data);
@@ -1766,10 +1778,17 @@ export class QueueControlComponent implements OnInit, OnDestroy {
         if (showLoading) this.loading.set(false);
       },
       error: err => {
-        this.selectedRoomId.set(0);
-        this.overview.set(null);
-        this.myRoomError.set(err.error?.message || 'Hôm nay bạn không có ca trực tại phòng khám nào');
-        if (showLoading) this.loading.set(false);
+        if (reqId !== this.overviewReqSeq) return;
+        const isNoShiftError = err.status === 400 || err.status === 404;
+        if (showLoading || isNoShiftError) {
+          this.selectedRoomId.set(0);
+          this.overview.set(null);
+          this.myRoomError.set(err.error?.message || 'Hôm nay bạn không có ca trực tại phòng khám nào');
+          if (showLoading) this.loading.set(false);
+        } else {
+          // Lỗi mạng tạm thời khi polling: giữ nguyên selectedRoomId để timer tiếp tục thử lại
+          this.pollingError.set('Mất kết nối, đang thử lại...');
+        }
       }
     });
   }
@@ -1812,18 +1831,25 @@ export class QueueControlComponent implements OnInit, OnDestroy {
       this.loadMyRoom(showLoading);
       return;
     }
+    const reqId = ++this.overviewReqSeq;
+    const requestedRoomId = this.selectedRoomId();
     if (showLoading) this.loading.set(true);
-    this.queueService.getRoomQueue(this.selectedRoomId()).subscribe({
+    this.queueService.getRoomQueue(requestedRoomId).subscribe({
       next: res => {
+        if (reqId !== this.overviewReqSeq || requestedRoomId !== this.selectedRoomId()) return;
+        this.pollingError.set(null);
         if (res.success && res.data) {
           this.overview.set(res.data);
         }
         if (showLoading) this.loading.set(false);
       },
       error: err => {
+        if (reqId !== this.overviewReqSeq || requestedRoomId !== this.selectedRoomId()) return;
         if (showLoading) {
           this.showAlert(err.error?.message || 'Không thể tải hàng đợi phòng', 'danger');
           this.loading.set(false);
+        } else {
+          this.pollingError.set('Mất kết nối, đang thử lại...');
         }
       }
     });

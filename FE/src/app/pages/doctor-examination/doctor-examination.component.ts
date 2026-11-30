@@ -78,8 +78,8 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
   height: number | null = null;
   vitalSignsNotes = '';
 
-  // Tính BMI tự động
-  bmi = computed(() => {
+  // Tính BMI tự động theo cân nặng & chiều cao hiện tại
+  bmi(): { val: number; classification: string; badgeClass: string } | null {
     const w = this.weight;
     const h = this.height;
     if (w && h && h > 0) {
@@ -100,7 +100,7 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
       return { val, classification, badgeClass };
     }
     return null;
-  });
+  }
 
   // UC: Lập hồ sơ bệnh án
   symptoms = '';

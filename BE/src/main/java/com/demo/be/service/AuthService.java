@@ -56,13 +56,19 @@ public class AuthService {
             throw new BadRequestException("Email đã được đăng ký trong hệ thống");
         }
 
+        String nationalId = request.getNationalId() != null && !request.getNationalId().isBlank()
+                ? request.getNationalId().trim() : null;
+        if (nationalId != null && personRepository.findByNationalId(nationalId).isPresent()) {
+            throw new BadRequestException("CCCD đã được sử dụng");
+        }
+
         // 1. Tạo hồ sơ Bệnh nhân (Patient kế thừa Person)
         Patient patient = Patient.builder()
                 .fullName(request.getFullName().trim())
                 .gender(request.getGender())
                 .dateOfBirth(request.getDateOfBirth())
                 .address(request.getAddress())
-                .nationalId(request.getNationalId())
+                .nationalId(nationalId)
                 .bloodGroup(request.getBloodGroup())
                 .emergencyContactName(request.getEmergencyContactName())
                 .emergencyContactPhone(request.getEmergencyContactPhone())
@@ -186,9 +192,21 @@ public class AuthService {
             throw new BadRequestException("Email đã được đăng ký trong hệ thống");
         }
 
+        String nationalId = request.getNationalId() != null && !request.getNationalId().isBlank()
+                ? request.getNationalId().trim() : null;
+        if (nationalId != null && personRepository.findByNationalId(nationalId).isPresent()) {
+            throw new BadRequestException("CCCD đã được sử dụng");
+        }
+
         List<String> roleNames = request.getRoles();
         if (roleNames == null || roleNames.isEmpty()) {
             roleNames = List.of("ROLE_STAFF");
+        }
+
+        boolean hasLabTechRole = roleNames.stream()
+                .anyMatch(r -> "LAB_TECH".equalsIgnoreCase(r) || "ROLE_LAB_TECH".equalsIgnoreCase(r));
+        if (hasLabTechRole) {
+            throw new BadRequestException("Không tạo tài khoản Kỹ thuật viên (LAB_TECH) qua API tạo người dùng chung. Vui lòng tạo tại trang Quản lý kỹ thuật viên.");
         }
 
         Person person;
@@ -205,7 +223,7 @@ public class AuthService {
                     .gender(request.getGender())
                     .dateOfBirth(request.getDateOfBirth())
                     .address(request.getAddress())
-                    .nationalId(request.getNationalId())
+                    .nationalId(nationalId)
                     .employeeCode(request.getEmployeeCode())
                     .position("Bác sĩ chuyên khoa")
                     .academicTitle(request.getAcademicTitle())
@@ -220,7 +238,7 @@ public class AuthService {
                     .gender(request.getGender())
                     .dateOfBirth(request.getDateOfBirth())
                     .address(request.getAddress())
-                    .nationalId(request.getNationalId())
+                    .nationalId(nationalId)
                     .employeeCode(request.getEmployeeCode())
                     .position(request.getPosition() != null ? request.getPosition() : "Nhân viên tiếp đón")
                     .build();

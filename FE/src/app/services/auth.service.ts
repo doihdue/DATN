@@ -126,18 +126,7 @@ export class AuthService {
   readonly isDoctor = computed(() => this.hasRole('DOCTOR'));
   readonly isStaff = computed(() => this.hasRole('STAFF'));
 
-  readonly isLabTech = computed(() => {
-    if (this.hasRole('LAB_TECH')) return true;
-    const pos = this.currentUser()?.position?.toLowerCase() || '';
-    const username = this.currentUser()?.username?.toLowerCase() || '';
-    const roles = this.userRoles().map(r => r.toLowerCase());
-    return (
-      pos.includes('xét nghiệm') ||
-      pos.includes('kỹ thuật viên') ||
-      username.startsWith('ktv_') ||
-      roles.some(r => r.includes('lab') || r.includes('tech'))
-    );
-  });
+  readonly isLabTech = computed(() => this.hasRole('LAB_TECH'));
 
   readonly isStaffOrMedicalUser = computed(() => {
     if (!this.isAuthenticated()) return false;
@@ -163,6 +152,7 @@ export class AuthService {
     localStorage.removeItem(this.TOKEN_KEY);
     localStorage.removeItem(this.REFRESH_TOKEN_KEY);
     localStorage.removeItem(this.USER_KEY);
+    localStorage.removeItem('medqueue_last_ticket');
     this.currentUser.set(null);
   }
 

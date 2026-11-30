@@ -4,6 +4,7 @@ import { RouterLink, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../services/auth.service';
 import { QueueService } from '../../services/queue.service';
+import { NotificationService } from '../../services/notification.service';
 import {
   ClinicDisplayBoard,
   MyTicketStatus,
@@ -21,6 +22,7 @@ import {
 export class HomeComponent implements OnInit {
   readonly authService = inject(AuthService);
   private readonly queueService = inject(QueueService);
+  private readonly notificationService = inject(NotificationService);
   private readonly router = inject(Router);
 
   // Reactive state signals
@@ -29,6 +31,8 @@ export class HomeComponent implements OnInit {
   readonly myActiveTicket = signal<MyTicketStatus | null>(null);
   readonly displayBoard = signal<ClinicDisplayBoard[]>([]);
   readonly recentTickets = signal<QueueTicket[]>([]);
+  readonly boardError = signal<string | null>(null);
+  readonly recentError = signal<string | null>(null);
 
   // Doctor cockpit state
   activeDoctorRoomId: number | null = null;
@@ -66,15 +70,15 @@ export class HomeComponent implements OnInit {
       if (overview) return overview.totalWaitingCount ?? overview.waitingTickets?.length ?? 0;
       const board = this.scope.displayBoard();
       const currentRoom = board.find(r => r.roomId === this.scope.activeDoctorRoomId);
-      return currentRoom?.waitingCount ?? (board.length > 0 ? board[0].waitingCount : 3);
+      return currentRoom?.waitingCount ?? 0;
     },
     get examiningCount(): number {
       const overview = this.scope.doctorRoomOverview();
-      return overview?.currentExaminingTicket ? 1 : (overview?.currentCalledTicket ? 1 : 1);
+      return (overview?.currentExaminingTicket || overview?.currentCalledTicket) ? 1 : 0;
     },
     get completedCount(): number {
       const overview = this.scope.doctorRoomOverview();
-      return overview?.totalExaminedCount ?? 14;
+      return overview?.totalExaminedCount ?? 0;
     },
     get emergencyCount(): number {
       const overview = this.scope.doctorRoomOverview();
@@ -86,15 +90,13 @@ export class HomeComponent implements OnInit {
   // Staff Intake Statistics (Computed)
   readonly intakeStats = {
     get totalTickets(): number {
-      const recent = this.scope.recentTickets();
-      if (recent.length > 0) return recent.length;
-      return this.scope.displayBoard().reduce((sum, r) => sum + r.waitingCount, 0) + 28;
+      return this.scope.recentTickets().length;
     },
     get waitingCount(): number {
-      return this.scope.displayBoard().reduce((sum, r) => sum + (r.waitingCount || 0), 0) || 7;
+      return this.scope.displayBoard().reduce((sum, r) => sum + (r.waitingCount || 0), 0);
     },
     get completedCount(): number {
-      return 24;
+      return this.scope.recentTickets().filter(t => t.status === 'COMPLETED').length;
     },
     scope: this
   };
@@ -104,100 +106,13 @@ export class HomeComponent implements OnInit {
     const overview = this.doctorRoomOverview();
     if (overview?.currentExaminingTicket) return overview.currentExaminingTicket;
     if (overview?.currentCalledTicket) return overview.currentCalledTicket;
-
-    // Fallback based on display board active room
-    const currentRoom = this.displayBoard().find(r => r.roomId === this.activeDoctorRoomId);
-    if (currentRoom && (currentRoom.currentCalledTicketNumber || currentRoom.currentExaminingTicketNumber)) {
-      return {
-        id: 101,
-        ticketNumber: currentRoom.currentCalledTicketNumber || currentRoom.currentExaminingTicketNumber || 'A-012',
-        ticketDate: new Date().toISOString().split('T')[0],
-        patientName: currentRoom.currentCalledPatientName || currentRoom.currentExaminingPatientName || 'Nguyễn Văn An',
-        patientPhone: '098****123',
-        patientGender: 'Nam',
-        patientYearOfBirth: 1988,
-        isEmergency: false,
-        hasAppointment: true,
-        priorityScore: 0,
-        status: currentRoom.currentExaminingTicketNumber ? 'IN_PROGRESS' : 'CALLED',
-        checkInTime: '08:15',
-        estimatedWaitingMinutes: 0,
-        notes: 'Khám kiểm tra đau tức ngực và huyết áp',
-        examinationRoomId: currentRoom.roomId,
-        roomNumber: currentRoom.roomNumber,
-        roomName: currentRoom.roomName
-      };
-    }
     return null;
   });
 
   // Doctor waiting list
   readonly doctorWaitingList = computed<QueueTicket[]>(() => {
     const overview = this.doctorRoomOverview();
-    if (overview && overview.waitingTickets && overview.waitingTickets.length > 0) {
-      return overview.waitingTickets;
-    }
-
-    // Default mock list if backend has no active tickets
-    return [
-      {
-        id: 102,
-        ticketNumber: 'A-013',
-        ticketDate: new Date().toISOString().split('T')[0],
-        patientName: 'Trần Thị Mai',
-        patientPhone: '091****456',
-        patientGender: 'Nữ',
-        patientYearOfBirth: 1992,
-        isEmergency: false,
-        hasAppointment: false,
-        priorityScore: 0,
-        status: 'WAITING',
-        checkInTime: '08:25',
-        estimatedWaitingMinutes: 10,
-        notes: 'Tái khám định kỳ, đau khớp gối',
-        examinationRoomId: this.activeDoctorRoomId || 1,
-        roomNumber: 'Phòng 101',
-        roomName: 'Khám Nội Tổng Quát'
-      },
-      {
-        id: 103,
-        ticketNumber: 'A-014',
-        ticketDate: new Date().toISOString().split('T')[0],
-        patientName: 'Lê Hoàng Nam',
-        patientPhone: '097****789',
-        patientGender: 'Nam',
-        patientYearOfBirth: 1965,
-        isEmergency: true,
-        hasAppointment: true,
-        priorityScore: 50,
-        status: 'WAITING',
-        checkInTime: '08:30',
-        estimatedWaitingMinutes: 5,
-        notes: 'Chóng mặt dữ dội, tiền sử tăng huyết áp',
-        examinationRoomId: this.activeDoctorRoomId || 1,
-        roomNumber: 'Phòng 101',
-        roomName: 'Khám Nội Tổng Quát'
-      },
-      {
-        id: 104,
-        ticketNumber: 'A-015',
-        ticketDate: new Date().toISOString().split('T')[0],
-        patientName: 'Võ Minh Quân',
-        patientPhone: '093****321',
-        patientGender: 'Nam',
-        patientYearOfBirth: 2001,
-        isEmergency: false,
-        hasAppointment: false,
-        priorityScore: 0,
-        status: 'WAITING',
-        checkInTime: '08:35',
-        estimatedWaitingMinutes: 20,
-        notes: 'Sốt nhẹ kèm ho khan 3 ngày',
-        examinationRoomId: this.activeDoctorRoomId || 1,
-        roomNumber: 'Phòng 101',
-        roomName: 'Khám Nội Tổng Quát'
-      }
-    ];
+    return overview?.waitingTickets ?? [];
   });
 
   ngOnInit(): void {
@@ -207,19 +122,23 @@ export class HomeComponent implements OnInit {
   // Load all initial data based on authenticated role
   refreshData(): void {
     this.isLoading.set(true);
+    this.boardError.set(null);
+    this.recentError.set(null);
 
     // 1. Always load Display Board for live clinic room stats
     this.queueService.getDisplayBoard().subscribe({
       next: res => {
-        if (res.success && res.data && res.data.length > 0) {
+        if (res.success && res.data) {
           this.displayBoard.set(res.data);
+          this.boardError.set(null);
         } else {
-          this.setupFallbackDisplayBoard();
+          this.displayBoard.set([]);
         }
         this.isLoading.set(false);
       },
       error: () => {
-        this.setupFallbackDisplayBoard();
+        this.displayBoard.set([]);
+        this.boardError.set('Không tải được dữ liệu');
         this.isLoading.set(false);
       }
     });
@@ -263,12 +182,14 @@ export class HomeComponent implements OnInit {
         next: res => {
           if (res.success && res.data) {
             this.recentTickets.set(res.data);
+            this.recentError.set(null);
           } else {
-            this.setupFallbackRecentTickets();
+            this.recentTickets.set([]);
           }
         },
         error: () => {
-          this.setupFallbackRecentTickets();
+          this.recentTickets.set([]);
+          this.recentError.set('Không tải được dữ liệu');
         }
       });
     }
@@ -288,7 +209,7 @@ export class HomeComponent implements OnInit {
   // Doctor calls next patient from homepage
   callNextPatient(): void {
     if (!this.activeDoctorRoomId) {
-      alert('Hôm nay bạn không có ca trực tại phòng khám nào nên không thể gọi số!');
+      this.notificationService.warning('Hôm nay bạn không có ca trực tại phòng khám nào nên không thể gọi số!');
       return;
     }
 
@@ -297,7 +218,10 @@ export class HomeComponent implements OnInit {
       next: res => {
         this.isCallingNext.set(false);
         if (res.success && res.data) {
-          alert(`Đã gọi số: ${res.data.ticketNumber} - Bệnh nhân: ${res.data.patientName}`);
+          this.notificationService.success(
+            `Đã gọi số: ${res.data.ticketNumber} - Bệnh nhân: ${res.data.patientName}`,
+            'Gọi số thành công'
+          );
           this.loadDoctorRoomQueue(this.activeDoctorRoomId!);
           this.queueService.getDisplayBoard().subscribe(boardRes => {
             if (boardRes.success && boardRes.data) {
@@ -309,7 +233,7 @@ export class HomeComponent implements OnInit {
       error: err => {
         this.isCallingNext.set(false);
         const msg = err?.error?.message || 'Hàng đợi phòng khám hiện không có bệnh nhân nào đang chờ.';
-        alert(msg);
+        this.notificationService.warning(msg, 'Không thể gọi số tiếp theo');
       }
     });
   }
@@ -415,140 +339,5 @@ export class HomeComponent implements OnInit {
       return s === 'COMPLETED';
     }
     return false;
-  }
-
-  // Fallback data when backend server is empty or offline
-  private setupFallbackDisplayBoard(): void {
-    const fallback: ClinicDisplayBoard[] = [
-      {
-        roomId: 1,
-        roomNumber: 'PHÒNG 101',
-        roomName: 'Khám Nội Tổng Quát',
-        floor: 1,
-        doctorName: 'BS.CKII Nguyễn Văn Hùng',
-        specialtyName: 'Khoa Khám Bệnh',
-        currentCalledTicketNumber: 'A-012',
-        currentCalledPatientName: 'Nguyễn Văn An',
-        currentExaminingTicketNumber: '',
-        currentExaminingPatientName: '',
-        upcomingTicketNumbers: ['A-013', 'A-014', 'A-015'],
-        waitingCount: 3
-      },
-      {
-        roomId: 2,
-        roomNumber: 'PHÒNG 102',
-        roomName: 'Chuyên Khoa Tim Mạch',
-        floor: 1,
-        doctorName: 'ThS.BS Trần Đức Minh',
-        specialtyName: 'Khoa Tim Mạch',
-        currentCalledTicketNumber: '',
-        currentCalledPatientName: '',
-        currentExaminingTicketNumber: 'B-008',
-        currentExaminingPatientName: 'Lê Thị Thu',
-        upcomingTicketNumbers: ['B-009', 'B-010', 'B-011'],
-        waitingCount: 5
-      },
-      {
-        roomId: 3,
-        roomNumber: 'PHÒNG 103',
-        roomName: 'Khám Nhi & Tiêm Chủng',
-        floor: 1,
-        doctorName: 'BS.CKI Phạm Quỳnh Nga',
-        specialtyName: 'Khoa Nhi',
-        currentCalledTicketNumber: 'C-019',
-        currentCalledPatientName: 'Trần Bảo Anh',
-        currentExaminingTicketNumber: '',
-        currentExaminingPatientName: '',
-        upcomingTicketNumbers: ['C-020', 'C-021', 'C-022'],
-        waitingCount: 2
-      },
-      {
-        roomId: 4,
-        roomNumber: 'PHÒNG 104',
-        roomName: 'Chuyên Khoa Tai Mũi Họng',
-        floor: 2,
-        doctorName: 'BS.CKI Đặng Quốc Huy',
-        specialtyName: 'Khoa Tai Mũi Họng',
-        currentCalledTicketNumber: '',
-        currentCalledPatientName: '',
-        currentExaminingTicketNumber: 'D-005',
-        currentExaminingPatientName: 'Hoàng Văn Dũng',
-        upcomingTicketNumbers: ['D-006', 'D-007'],
-        waitingCount: 2
-      }
-    ];
-
-    this.displayBoard.set(fallback);
-  }
-
-  private setupFallbackRecentTickets(): void {
-    const fallback: QueueTicket[] = [
-      {
-        id: 201,
-        ticketNumber: 'A-015',
-        ticketDate: new Date().toISOString().split('T')[0],
-        patientName: 'Võ Minh Quân',
-        patientPhone: '093****321',
-        isEmergency: false,
-        hasAppointment: false,
-        priorityScore: 0,
-        status: 'WAITING',
-        checkInTime: '08:35',
-        estimatedWaitingMinutes: 15,
-        examinationRoomId: 1,
-        roomNumber: 'PHÒNG 101',
-        roomName: 'Khám Nội Tổng Quát'
-      },
-      {
-        id: 202,
-        ticketNumber: 'B-011',
-        ticketDate: new Date().toISOString().split('T')[0],
-        patientName: 'Ngô Thanh Hằng',
-        patientPhone: '098****888',
-        isEmergency: false,
-        hasAppointment: true,
-        priorityScore: 10,
-        status: 'WAITING',
-        checkInTime: '08:32',
-        estimatedWaitingMinutes: 20,
-        examinationRoomId: 2,
-        roomNumber: 'PHÒNG 102',
-        roomName: 'Chuyên Khoa Tim Mạch'
-      },
-      {
-        id: 203,
-        ticketNumber: 'A-014',
-        ticketDate: new Date().toISOString().split('T')[0],
-        patientName: 'Lê Hoàng Nam',
-        patientPhone: '097****789',
-        isEmergency: true,
-        hasAppointment: false,
-        priorityScore: 50,
-        status: 'WAITING',
-        checkInTime: '08:30',
-        estimatedWaitingMinutes: 5,
-        examinationRoomId: 1,
-        roomNumber: 'PHÒNG 101',
-        roomName: 'Khám Nội Tổng Quát'
-      },
-      {
-        id: 204,
-        ticketNumber: 'C-021',
-        ticketDate: new Date().toISOString().split('T')[0],
-        patientName: 'Đặng Tuấn Khang',
-        patientPhone: '090****555',
-        isEmergency: false,
-        hasAppointment: true,
-        priorityScore: 0,
-        status: 'WAITING',
-        checkInTime: '08:28',
-        estimatedWaitingMinutes: 10,
-        examinationRoomId: 3,
-        roomNumber: 'PHÒNG 103',
-        roomName: 'Khám Nhi & Tiêm Chủng'
-      }
-    ];
-
-    this.recentTickets.set(fallback);
   }
 }
