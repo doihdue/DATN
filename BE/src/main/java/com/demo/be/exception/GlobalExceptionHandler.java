@@ -2,8 +2,10 @@ package com.demo.be.exception;
 
 import com.demo.be.dto.response.ApiResponse;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
@@ -12,7 +14,9 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
+import java.time.format.DateTimeParseException;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -61,6 +65,43 @@ public class GlobalExceptionHandler {
                         .message(detailedMessage)
                         .data(errors)
                         .build());
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiResponse<Object>> handleNotReadable(HttpMessageNotReadableException ex) {
+        Throwable root = ex.getMostSpecificCause();
+        String rootMsg = root != null && root.getMessage() != null ? root.getMessage() : "";
+        boolean isDateOrTime = root instanceof DateTimeParseException
+                || rootMsg.contains("LocalDate")
+                || rootMsg.contains("LocalTime")
+                || rootMsg.contains("LocalDateTime");
+        String msg = isDateOrTime ? "Ngày không đúng định dạng" : "Dữ liệu gửi lên không đúng định dạng";
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ApiResponse.error(msg));
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<Object>> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        String msg = (ex.getRequiredType() != null && ex.getRequiredType().getSimpleName().contains("LocalDate"))
+                ? "Ngày không đúng định dạng"
+                : "Tham số '" + ex.getName() + "' không đúng định dạng";
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ApiResponse.error(msg));
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiResponse<Object>> handleDataIntegrity(DataIntegrityViolationException ex) {
+        Throwable root = ex.getMostSpecificCause();
+        String msg = root != null && root.getMessage() != null ? root.getMessage().toLowerCase() : "";
+        if (msg.contains("national_id") || msg.contains("cccd")) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ApiResponse.error("CCCD đã được sử dụng"));
+        }
+        if (msg.contains("email")) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ApiResponse.error("Email đã được sử dụng"));
+        }
+        if (msg.contains("username")) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ApiResponse.error("Tên đăng nhập đã tồn tại"));
+        }
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(ApiResponse.error("Dữ liệu bị trùng lặp hoặc không hợp lệ"));
     }
 
     @ExceptionHandler(Exception.class)

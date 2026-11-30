@@ -8,6 +8,7 @@ import { MedicalRecordService } from '../../services/medical-record.service';
 import { CheckInRequest, MyTicketStatus } from '../../models/queue.model';
 import { ExaminationRoom } from '../../models/schedule.model';
 import { AuthService } from '../../services/auth.service';
+import { NotificationService } from '../../services/notification.service';
 import { toIsoDate } from '../../utils/date.utils';
 
 @Component({
@@ -1349,6 +1350,7 @@ export class QueueTrackingComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly authService = inject(AuthService);
+  private readonly notificationService = inject(NotificationService);
 
   activeMode: 'LOOKUP' | 'CHECKIN' = 'LOOKUP';
   showManualSearch = false;
@@ -1431,11 +1433,35 @@ export class QueueTrackingComponent implements OnInit {
     }
   }
 
+  private getStoredTodayTicket(): string | null {
+    const raw = localStorage.getItem('medqueue_last_ticket');
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.ticketNumber && parsed.date === toIsoDate(new Date())) {
+        return parsed.ticketNumber;
+      }
+      localStorage.removeItem('medqueue_last_ticket');
+      return null;
+    } catch {
+      // Dữ liệu cũ chỉ có số vé không kèm ngày => bỏ để tránh tự mở vé hôm trước
+      localStorage.removeItem('medqueue_last_ticket');
+      return null;
+    }
+  }
+
+  private saveTodayTicket(ticketNumber: string): void {
+    localStorage.setItem('medqueue_last_ticket', JSON.stringify({
+      ticketNumber,
+      date: toIsoDate(new Date())
+    }));
+  }
+
   loadMyActiveTicket(): void {
     if (this.ticketResult()) return;
     if (this.authService.isAuthenticated() && !this.authService.hasRole('PATIENT')) return;
 
-    const lastTicket = localStorage.getItem('medqueue_last_ticket');
+    const lastTicket = this.getStoredTodayTicket();
 
     this.loadingSearch.set(true);
     this.errorMessage.set(null);
@@ -1445,7 +1471,7 @@ export class QueueTrackingComponent implements OnInit {
         if (res.success && res.data) {
           this.ticketResult.set(res.data);
           this.searchTicketNumber = res.data.ticketNumber;
-          localStorage.setItem('medqueue_last_ticket', res.data.ticketNumber);
+          this.saveTodayTicket(res.data.ticketNumber);
         } else if (lastTicket) {
           this.searchTicketNumber = lastTicket;
           this.searchTicket();
@@ -1506,14 +1532,14 @@ export class QueueTrackingComponent implements OnInit {
         if (res.success && res.data) {
           const ticketNum = res.data.ticketNumber;
           this.searchTicketNumber = ticketNum;
-          localStorage.setItem('medqueue_last_ticket', ticketNum);
+          this.saveTodayTicket(ticketNum);
           this.activeMode = 'LOOKUP';
           this.searchTicket();
         }
         this.submittingCheckIn.set(false);
       },
       error: err => {
-        alert(err.error?.message || 'Lỗi khi đăng ký số thứ tự');
+        this.notificationService.error(err.error?.message || 'Lỗi khi đăng ký số thứ tự');
         this.submittingCheckIn.set(false);
       }
     });

@@ -263,8 +263,14 @@
           <p class="section-desc">Cập nhật liên tục tiến trình khám chữa bệnh tại các phòng khám chuyên khoa toàn viện</p>
         </div>
 
-        <div class="clinic-rooms-grid">
-          @for (room of displayBoard(); track room.roomId) {
+        @if (boardError()) {
+          <div class="alert alert-danger d-flex align-items-center justify-content-between" role="alert">
+            <span><i class="bi bi-exclamation-triangle-fill me-2"></i>{{ boardError() }}</span>
+            <button type="button" class="btn btn-sm btn-outline-danger" (click)="refreshData()">Thử lại</button>
+          </div>
+        } @else {
+          <div class="clinic-rooms-grid">
+            @for (room of displayBoard(); track room.roomId) {
             <div class="clinic-room-card">
               <div class="room-top">
                 <div class="room-id-badge">{{ room.roomNumber }}</div>
@@ -300,7 +306,8 @@
               }
             </div>
           }
-        </div>
+          </div>
+        }
       </section>
 
       <!-- Patient Health Advisory Notice -->
@@ -639,7 +646,7 @@
         <div class="stat-box cyan">
           <div class="stat-icon-wrap"><i class="bi bi-door-open-fill"></i></div>
           <div class="stat-data">
-            <span class="stat-number num">{{ displayBoard().length || 4 }}</span>
+            <span class="stat-number num">{{ displayBoard().length }}</span>
             <span class="stat-title">Phòng khám đang mở cửa</span>
             <span class="stat-trend"><i class="bi bi-hospital"></i> Sẵn sàng tiếp nhận</span>
           </div>
@@ -836,8 +843,14 @@
           <h2 class="section-title">Tiến Độ Khám Tại Các Phòng</h2>
         </div>
 
-        <div class="clinic-rooms-grid">
-          @for (room of displayBoard(); track room.roomId) {
+        @if (boardError()) {
+          <div class="alert alert-danger d-flex align-items-center justify-content-between" role="alert">
+            <span><i class="bi bi-exclamation-triangle-fill me-2"></i>{{ boardError() }}</span>
+            <button type="button" class="btn btn-sm btn-outline-danger" (click)="refreshData()">Thử lại</button>
+          </div>
+        } @else {
+          <div class="clinic-rooms-grid">
+            @for (room of displayBoard(); track room.roomId) {
             <div class="clinic-room-card">
               <div class="room-top">
                 <div class="room-id-badge">{{ room.roomNumber }}</div>
@@ -853,7 +866,8 @@
               </div>
             </div>
           }
-        </div>
+          </div>
+        }
       </section>
     </div>
   }
@@ -934,8 +948,14 @@
           <p class="section-desc">Tiến độ gọi số và trạng thái khám bệnh hiện thời tại sảnh tiếp đón</p>
         </div>
 
-        <div class="clinic-rooms-grid">
-          @for (room of displayBoard(); track room.roomId) {
+        @if (boardError()) {
+          <div class="alert alert-danger d-flex align-items-center justify-content-between" role="alert">
+            <span><i class="bi bi-exclamation-triangle-fill me-2"></i>{{ boardError() }}</span>
+            <button type="button" class="btn btn-sm btn-outline-danger" (click)="refreshData()">Thử lại</button>
+          </div>
+        } @else {
+          <div class="clinic-rooms-grid">
+            @for (room of displayBoard(); track room.roomId) {
             <div class="clinic-room-card">
               <div class="room-top">
                 <div class="room-id-badge">{{ room.roomNumber }}</div>
@@ -968,7 +988,8 @@
               }
             </div>
           }
-        </div>
+          </div>
+        }
       </section>
 
       <!-- 4-Step Patient Journey Guide -->

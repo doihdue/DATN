@@ -4,7 +4,9 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { MedicalRecordService } from '../../services/medical-record.service';
 import { AuthService } from '../../services/auth.service';
+import { NotificationService } from '../../services/notification.service';
 import { MedicalRecordResponse } from '../../models/medical-record.model';
+import { toIsoDate } from '../../utils/date.utils';
 
 @Component({
   selector: 'app-doctor-history',
@@ -86,9 +88,10 @@ import { MedicalRecordResponse } from '../../models/medical-record.model';
             class="search-input"
             placeholder="Tìm theo tên bệnh nhân, số vé khám, SĐT, chẩn đoán, mã ICD..."
             [(ngModel)]="searchQuery"
+            (ngModelChange)="currentPage = 1"
           />
           @if (searchQuery) {
-            <button class="clear-btn" (click)="searchQuery = ''" title="Xóa tìm kiếm">
+            <button class="clear-btn" (click)="searchQuery = ''; currentPage = 1" title="Xóa tìm kiếm">
               <i class="bi bi-x-circle-fill"></i>
             </button>
           }
@@ -98,7 +101,7 @@ import { MedicalRecordResponse } from '../../models/medical-record.model';
           <!-- Time Filter -->
           <div class="filter-item">
             <label class="filter-label"><i class="bi bi-calendar3"></i> Khoảng thời gian</label>
-            <select [(ngModel)]="timeFilter" class="form-select">
+            <select [(ngModel)]="timeFilter" (ngModelChange)="currentPage = 1" class="form-select">
               <option value="ALL">Tất cả thời gian</option>
               <option value="TODAY">Hôm nay</option>
               <option value="7DAYS">7 ngày gần nhất</option>
@@ -109,7 +112,7 @@ import { MedicalRecordResponse } from '../../models/medical-record.model';
           <!-- Type Filter -->
           <div class="filter-item">
             <label class="filter-label"><i class="bi bi-funnel"></i> Loại ca bệnh</label>
-            <select [(ngModel)]="typeFilter" class="form-select">
+            <select [(ngModel)]="typeFilter" (ngModelChange)="currentPage = 1" class="form-select">
               <option value="ALL">Tất cả loại ca</option>
               <option value="WITH_LAB">Có chỉ định xét nghiệm</option>
               <option value="WITH_PRESCRIPTION">Có đơn thuốc</option>
@@ -1527,6 +1530,7 @@ import { MedicalRecordResponse } from '../../models/medical-record.model';
 export class DoctorHistoryComponent implements OnInit {
   private readonly medicalRecordService = inject(MedicalRecordService);
   private readonly authService = inject(AuthService);
+  private readonly notificationService = inject(NotificationService);
 
   readonly records = signal<MedicalRecordResponse[]>([]);
   readonly loading = signal<boolean>(true);
@@ -1541,8 +1545,8 @@ export class DoctorHistoryComponent implements OnInit {
   currentPage = 1;
   pageSize = 10;
 
-  // Filtered Records Computed
-  readonly filteredRecords = computed(() => {
+  // Filtered Records
+  filteredRecords(): MedicalRecordResponse[] {
     let result = this.records();
     const query = this.searchQuery.trim().toLowerCase();
 
@@ -1561,7 +1565,7 @@ export class DoctorHistoryComponent implements OnInit {
     // 2. Lọc theo timeFilter
     const now = new Date();
     if (this.timeFilter === 'TODAY') {
-      const todayStr = now.toISOString().substring(0, 10);
+      const todayStr = toIsoDate(now);
       result = result.filter(r => r.createdAt && r.createdAt.toString().substring(0, 10) === todayStr);
     } else if (this.timeFilter === '7DAYS') {
       const sevenDaysAgo = new Date();
@@ -1583,11 +1587,11 @@ export class DoctorHistoryComponent implements OnInit {
     }
 
     return result;
-  });
+  }
 
   // Metrics
   readonly todayCount = computed(() => {
-    const todayStr = new Date().toISOString().substring(0, 10);
+    const todayStr = toIsoDate(new Date());
     return this.records().filter(r => r.createdAt && r.createdAt.toString().substring(0, 10) === todayStr).length;
   });
 
@@ -1600,12 +1604,14 @@ export class DoctorHistoryComponent implements OnInit {
   });
 
   // Pagination Computations
-  readonly totalPages = computed(() => Math.ceil(this.filteredRecords().length / this.pageSize) || 1);
+  totalPages(): number {
+    return Math.ceil(this.filteredRecords().length / this.pageSize) || 1;
+  }
 
-  readonly paginatedRecords = computed(() => {
+  paginatedRecords(): MedicalRecordResponse[] {
     const start = (this.currentPage - 1) * this.pageSize;
     return this.filteredRecords().slice(start, start + this.pageSize);
-  });
+  }
 
   paginationStartIndex(): number {
     if (this.filteredRecords().length === 0) return 0;
@@ -1690,7 +1696,7 @@ export class DoctorHistoryComponent implements OnInit {
         }
       },
       error: () => {
-        alert('Không thể tạo file PDF phiếu khám vào lúc này. Vui lòng thử lại sau.');
+        this.notificationService.error('Không thể tạo file PDF phiếu khám vào lúc này. Vui lòng thử lại sau.');
       }
     });
   }
