@@ -37,6 +37,7 @@ class QueueServiceCallingTest {
     @Mock private PatientRepository patientRepository;
     @Mock private UserRepository userRepository;
     @Mock private WorkScheduleService workScheduleService;
+    @Mock private AppointmentRepository appointmentRepository;
     @Mock private SimpMessagingTemplate messagingTemplate;
 
     @Mock private com.demo.be.security.AccessGuard accessGuard;
@@ -319,6 +320,123 @@ class QueueServiceCallingTest {
         assertThat(res.getRoomNumber()).isEqualTo("P.102");
         assertThat(res.getStatus()).isEqualTo("WAITING");
         verify(queueTicketRepository).save(waitingTicket);
+    }
+
+    @Test
+    void startExamination_wrongStatus_throwsBadRequestException() {
+        mockCurrentDoctor();
+        mockDoctorOnDuty(room.getId());
+
+        waitingTicket.setStatus("COMPLETED");
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+
+        assertThatThrownBy(() -> service.startExamination(100L))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Chỉ vào khám được vé Đang gọi hoặc Có kết quả cận lâm sàng");
+    }
+
+    @Test
+    void startExamination_roomAlreadyInProgress_throwsBadRequestException() {
+        mockCurrentDoctor();
+        mockDoctorOnDuty(room.getId());
+
+        QueueTicket calledTicket = QueueTicket.builder()
+                .id(101L)
+                .ticketNumber("P101-002")
+                .ticketDate(LocalDate.now())
+                .examinationRoom(room)
+                .status("CALLED")
+                .build();
+        QueueTicket otherInProgress = QueueTicket.builder()
+                .id(102L)
+                .ticketNumber("P101-001")
+                .status("IN_PROGRESS")
+                .build();
+
+        when(queueTicketRepository.findById(101L)).thenReturn(Optional.of(calledTicket));
+        when(queueTicketRepository.findRoomQueueByStatus(LocalDate.now(), room.getId(), "IN_PROGRESS"))
+                .thenReturn(List.of(otherInProgress));
+
+        assertThatThrownBy(() -> service.startExamination(101L))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Phòng đang khám P101-001. Hãy hoàn tất bệnh nhân hiện tại trước.");
+    }
+
+    @Test
+    void startExamination_resultsReady_preservesInitialStartTime() {
+        mockCurrentDoctor();
+        mockDoctorOnDuty(room.getId());
+
+        LocalTime originalStart = LocalTime.of(8, 10);
+        QueueTicket readyTicket = QueueTicket.builder()
+                .id(103L)
+                .ticketNumber("P101-003")
+                .ticketDate(LocalDate.now())
+                .examinationRoom(room)
+                .status("RESULTS_READY")
+                .startTime(originalStart)
+                .build();
+
+        when(queueTicketRepository.findById(103L)).thenReturn(Optional.of(readyTicket));
+        when(queueTicketRepository.save(any(QueueTicket.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        QueueTicketResponse res = service.startExamination(103L);
+
+        assertThat(res.getStatus()).isEqualTo("IN_PROGRESS");
+        assertThat(res.getStartTime()).isEqualTo(originalStart);
+    }
+
+    @Test
+    void setEmergency_alreadyEmergency_doesNotStackScore() {
+        waitingTicket.setIsEmergency(true);
+        waitingTicket.setPriorityScore(105);
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+
+        QueueTicketResponse res = service.setEmergency(100L);
+
+        assertThat(res.getPriorityScore()).isEqualTo(105);
+        verify(queueTicketRepository, never()).save(any());
+    }
+
+    @Test
+    void setEmergency_completedTicket_throwsBadRequestException() {
+        waitingTicket.setStatus("COMPLETED");
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+
+        assertThatThrownBy(() -> service.setEmergency(100L))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Chỉ đánh dấu khẩn cấp được vé đang Chờ hoặc Nhỡ lượt");
+    }
+
+    @Test
+    void cancelTicket_inProgress_throwsBadRequestException() {
+        waitingTicket.setStatus("IN_PROGRESS");
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+
+        assertThatThrownBy(() -> service.cancelTicket(100L, "Huỷ"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Chỉ huỷ được vé ở trạng thái Chờ, Đang gọi hoặc Nhỡ lượt");
+    }
+
+    @Test
+    void cancelTicket_withAppointment_cancelsAppointmentAndReleasesSlot() {
+        WorkSchedule ws = WorkSchedule.builder().id(55L).build();
+        Appointment appointment = Appointment.builder()
+                .id(77L)
+                .status("CHECKED_IN")
+                .workSchedule(ws)
+                .build();
+        waitingTicket.setAppointment(appointment);
+
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+        when(queueTicketRepository.save(any(QueueTicket.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        QueueTicketResponse res = service.cancelTicket(100L, "Bệnh nhân về");
+
+        assertThat(res.getStatus()).isEqualTo("CANCELLED");
+        assertThat(appointment.getStatus()).isEqualTo("CANCELLED");
+        verify(appointmentRepository).save(appointment);
+        verify(workScheduleService).releaseSlot(55L);
     }
 }
 

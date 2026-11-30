@@ -196,6 +196,10 @@ public class LabOrderService {
         if (!"PENDING".equals(order.getStatus())) {
             throw new BadRequestException("Chỉ tiếp nhận được chỉ định đang chờ làm (trạng thái hiện tại: " + order.getStatus() + ")");
         }
+        QueueTicket ticket = order.getMedicalRecord() != null ? order.getMedicalRecord().getQueueTicket() : null;
+        if (ticket != null && ("COMPLETED".equals(ticket.getStatus()) || "CANCELLED".equals(ticket.getStatus()))) {
+            throw new BadRequestException("Ca khám của bệnh nhân đã kết thúc, không thể tiếp nhận chỉ định xét nghiệm");
+        }
         LabTechnician tech = getDepartmentTech(order);
         order.setStatus("PROCESSING");
         order.setPerformer(tech);

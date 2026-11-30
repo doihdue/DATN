@@ -205,7 +205,7 @@ class WorkScheduleServiceTest {
         Appointment app1 = Appointment.builder().id(1L).status("CONFIRMED").build();
         Appointment app2 = Appointment.builder().id(2L).status("PENDING").build();
 
-        when(workScheduleRepository.findById(200L)).thenReturn(Optional.of(schedule));
+        when(workScheduleRepository.findByIdForUpdate(200L)).thenReturn(Optional.of(schedule));
         when(appointmentRepository.findByWorkScheduleIdAndStatusIn(eq(200L), anyList()))
                 .thenReturn(List.of(app1, app2));
         when(workScheduleRepository.save(any(WorkSchedule.class))).thenAnswer(inv -> inv.getArgument(0));

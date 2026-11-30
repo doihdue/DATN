@@ -35,8 +35,9 @@ import org.springframework.web.client.RestTemplate;
 @Slf4j
 public class QueueService {
 
-    // Các trạng thái vé vẫn đang chiếm chỗ trong hàng đợi (SKIPPED vẫn có thể được gọi lại)
-    private static final Set<String> ACTIVE_TICKET_STATUSES = Set.of("WAITING", "CALLED", "IN_PROGRESS", "SKIPPED");
+    // Các trạng thái vé vẫn đang chiếm chỗ trong hàng đợi (bao gồm cả bệnh nhân đang chờ/có kết quả xét nghiệm)
+    private static final Set<String> ACTIVE_TICKET_STATUSES = Set.of(
+            "WAITING", "CALLED", "IN_PROGRESS", "SKIPPED", "WAITING_FOR_RESULTS", "RESULTS_READY");
 
     private final QueueTicketRepository queueTicketRepository;
     private final ExaminationRoomRepository examinationRoomRepository;
@@ -123,25 +124,6 @@ public class QueueService {
                     .bloodGroup(null)
                     .build();
             patient = patientRepository.save(patient);
-        } else if (staffDesk) {
-            // Cập nhật ngày sinh / giới tính nếu bệnh nhân đã tồn tại và thông tin được điều chỉnh ở quầy
-            boolean changed = false;
-            if (dob != null && !dob.equals(patient.getDateOfBirth())) {
-                patient.setDateOfBirth(dob);
-                changed = true;
-            }
-            if (!"Chưa rõ".equalsIgnoreCase(requestedGender) && !requestedGender.equalsIgnoreCase(patient.getGender())) {
-                patient.setGender(requestedGender);
-                changed = true;
-            }
-            if (request.getPatientName() != null && !request.getPatientName().trim().isEmpty() 
-                    && !request.getPatientName().trim().equalsIgnoreCase(patient.getFullName())) {
-                patient.setFullName(request.getPatientName().trim());
-                changed = true;
-            }
-            if (changed) {
-                patient = patientRepository.save(patient);
-            }
         }
 
         if (dob == null && patient.getDateOfBirth() != null) {
@@ -271,10 +253,24 @@ public class QueueService {
     public QueueTicketResponse startExamination(Long ticketId) {
         QueueTicket ticket = queueTicketRepository.findById(ticketId)
                 .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "id", ticketId));
-        assertCurrentDoctorOnDutyInRoom(ticket.getExaminationRoom().getId());
+        Long roomId = ticket.getExaminationRoom().getId();
+        assertCurrentDoctorOnDutyInRoom(roomId);
+
+        if (!"CALLED".equals(ticket.getStatus()) && !"RESULTS_READY".equals(ticket.getStatus())) {
+            throw new BadRequestException("Chỉ vào khám được vé Đang gọi hoặc Có kết quả cận lâm sàng (trạng thái hiện tại: " + ticket.getStatus() + ")");
+        }
+
+        LocalDate ticketDate = ticket.getTicketDate() != null ? ticket.getTicketDate() : LocalDate.now();
+        List<QueueTicket> inProgress = queueTicketRepository.findRoomQueueByStatus(ticketDate, roomId, "IN_PROGRESS");
+        if (!inProgress.isEmpty()) {
+            throw new BadRequestException("Phòng đang khám " + inProgress.get(0).getTicketNumber() + ". Hãy hoàn tất bệnh nhân hiện tại trước.");
+        }
 
         ticket.setStatus("IN_PROGRESS");
-        ticket.setStartTime(LocalTime.now());
+        // Vé quay lại đọc kết quả thì giữ nguyên giờ bắt đầu khám ban đầu
+        if (ticket.getStartTime() == null) {
+            ticket.setStartTime(LocalTime.now());
+        }
         QueueTicket saved = queueTicketRepository.save(ticket);
         log.info("-> Bắt đầu khám vé {}", saved.getTicketNumber());
 
@@ -360,8 +356,17 @@ public class QueueService {
                 .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "id", ticketId));
         accessGuard.assertDoctorWorksInRoom(ticket.getExaminationRoom());
 
+        if (!"WAITING".equals(ticket.getStatus()) && !"SKIPPED".equals(ticket.getStatus())) {
+            throw new BadRequestException("Chỉ đánh dấu khẩn cấp được vé đang Chờ hoặc Nhỡ lượt (trạng thái hiện tại: " + ticket.getStatus() + ")");
+        }
+        // Vé đã là cấp cứu thì bấm lại không cộng dồn thêm điểm
+        if (Boolean.TRUE.equals(ticket.getIsEmergency())) {
+            return mapToResponse(ticket);
+        }
+
         ticket.setIsEmergency(true);
-        ticket.setPriorityScore(ticket.getPriorityScore() + 100);
+        int currentScore = ticket.getPriorityScore() != null ? ticket.getPriorityScore() : 0;
+        ticket.setPriorityScore(currentScore + 100);
         QueueTicket saved = queueTicketRepository.save(ticket);
         log.info("-> Đặt ưu tiên khẩn cấp cho vé {}", saved.getTicketNumber());
 
@@ -420,13 +425,28 @@ public class QueueService {
                 .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "id", ticketId));
         accessGuard.assertDoctorWorksInRoom(ticket.getExaminationRoom());
 
-        if ("COMPLETED".equals(ticket.getStatus())) {
-            throw new BadRequestException("Không thể hủy lượt khám đã hoàn thành!");
+        if (!"WAITING".equals(ticket.getStatus()) && !"CALLED".equals(ticket.getStatus())
+                && !"SKIPPED".equals(ticket.getStatus())) {
+            throw new BadRequestException("Chỉ huỷ được vé ở trạng thái Chờ, Đang gọi hoặc Nhỡ lượt (trạng thái hiện tại: " + ticket.getStatus() + ")");
         }
 
         ticket.setStatus("CANCELLED");
-        String cancelNote = String.format("[Đã hủy: %s]", (reason != null && !reason.trim().isEmpty()) ? reason.trim() : "Người bệnh xin hủy");
+        String effectiveReason = (reason != null && !reason.trim().isEmpty()) ? reason.trim() : "Người bệnh xin hủy";
+        String cancelNote = String.format("[Đã hủy: %s]", effectiveReason);
         ticket.setNotes(ticket.getNotes() != null ? ticket.getNotes() + " " + cancelNote : cancelNote);
+
+        // Đồng bộ hủy lịch hẹn đi kèm và trả lại chỗ cho ca khám
+        Appointment appointment = ticket.getAppointment();
+        if (appointment != null && !"CANCELLED".equals(appointment.getStatus())
+                && !"COMPLETED".equals(appointment.getStatus())) {
+            appointment.setStatus("CANCELLED");
+            appointment.setCancellationReason("Huỷ vé hàng đợi: " + effectiveReason);
+            appointmentRepository.save(appointment);
+
+            if (appointment.getWorkSchedule() != null) {
+                workScheduleService.releaseSlot(appointment.getWorkSchedule().getId());
+            }
+        }
 
         QueueTicket saved = queueTicketRepository.save(ticket);
         log.info("-> Đã hủy lượt khám: {} (Lý do: {})", ticket.getTicketNumber(), reason);

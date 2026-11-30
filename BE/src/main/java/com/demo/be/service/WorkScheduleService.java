@@ -223,7 +223,7 @@ public class WorkScheduleService {
     @Transactional
     public WorkScheduleResponse updateSchedule(Long id, WorkScheduleRequest request) {
         validateTimeRange(request);
-        WorkSchedule schedule = workScheduleRepository.findById(id)
+        WorkSchedule schedule = workScheduleRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Lịch làm việc", "id", id));
         if ("CANCELLED".equals(schedule.getStatus())) {
             throw new BadRequestException("Ca làm việc đã bị huỷ, không thể sửa");
@@ -287,7 +287,7 @@ public class WorkScheduleService {
 
     @Transactional
     public WorkScheduleResponse cancelSchedule(Long id, String reason) {
-        WorkSchedule schedule = workScheduleRepository.findById(id)
+        WorkSchedule schedule = workScheduleRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Lịch làm việc", "id", id));
         if (schedule.getWorkDate().isBefore(LocalDate.now())) {
             throw new BadRequestException("Không thể hủy ca làm việc đã diễn ra (ngày " + schedule.getWorkDate() + ")");
@@ -454,5 +454,20 @@ public class WorkScheduleService {
         return workScheduleRepository.findByExaminationRoomIdAndWorkDate(roomId, date).stream()
                 .filter(ws -> !"CANCELLED".equals(ws.getStatus()))
                 .anyMatch(ws -> ws.getDoctor() != null && doctorId.equals(ws.getDoctor().getId()));
+    }
+
+    // Trả lại 1 chỗ trống trên ca trực khi hủy vé hàng đợi gắn với lịch hẹn online
+    @Transactional
+    public void releaseSlot(Long scheduleId) {
+        WorkSchedule schedule = workScheduleRepository.findByIdForUpdate(scheduleId).orElse(null);
+        if (schedule == null) return;
+        int booked = schedule.getCurrentBookedCount() != null ? schedule.getCurrentBookedCount() : 0;
+        schedule.setCurrentBookedCount(Math.max(0, booked - 1));
+        if ("FULL".equals(schedule.getStatus())
+                && schedule.getMaxPatients() != null
+                && schedule.getCurrentBookedCount() < schedule.getMaxPatients()) {
+            schedule.setStatus("AVAILABLE");
+        }
+        workScheduleRepository.save(schedule);
     }
 }
