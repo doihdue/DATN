@@ -5,7 +5,7 @@ import com.demo.be.dto.response.LabOrderResponse;
 import com.demo.be.model.*;
 import com.demo.be.repository.*;
 import com.demo.be.security.AccessGuard;
-import com.demo.be.service.impl.LabOrderServiceImpl;
+import com.demo.be.service.LabOrderService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,7 +43,7 @@ class LabOrderServiceTest {
     @Mock private StaffShiftRepository staffShiftRepository;
 
     @InjectMocks
-    private LabOrderServiceImpl service;
+    private LabOrderService service;
 
     private LabTechnician lan;
     private LabOrder order;

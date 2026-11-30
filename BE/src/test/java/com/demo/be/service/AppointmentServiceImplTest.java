@@ -8,7 +8,7 @@ import com.demo.be.exception.AppException;
 import com.demo.be.exception.BadRequestException;
 import com.demo.be.model.*;
 import com.demo.be.repository.*;
-import com.demo.be.service.impl.AppointmentServiceImpl;
+import com.demo.be.service.AppointmentService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -45,7 +45,7 @@ class AppointmentServiceImplTest {
     @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @InjectMocks
-    private AppointmentServiceImpl service;
+    private AppointmentService service;
 
     private Patient patient;
     private Doctor doctor;

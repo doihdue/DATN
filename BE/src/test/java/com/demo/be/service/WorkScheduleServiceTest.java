@@ -14,7 +14,7 @@ import com.demo.be.repository.DoctorRepository;
 import com.demo.be.repository.ExaminationRoomRepository;
 import com.demo.be.repository.UserRepository;
 import com.demo.be.repository.WorkScheduleRepository;
-import com.demo.be.service.impl.WorkScheduleServiceImpl;
+import com.demo.be.service.WorkScheduleService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -44,7 +44,7 @@ class WorkScheduleServiceTest {
     @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @InjectMocks
-    private WorkScheduleServiceImpl service;
+    private WorkScheduleService service;
 
     private Doctor doctor;
     private ExaminationRoom room;

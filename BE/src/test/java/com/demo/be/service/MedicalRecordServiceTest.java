@@ -9,7 +9,7 @@ import com.demo.be.exception.BadRequestException;
 import com.demo.be.exception.ResourceNotFoundException;
 import com.demo.be.model.*;
 import com.demo.be.repository.*;
-import com.demo.be.service.impl.MedicalRecordServiceImpl;
+import com.demo.be.service.MedicalRecordService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -45,7 +45,7 @@ class MedicalRecordServiceTest {
     @Mock private com.demo.be.security.AccessGuard accessGuard;
 
     @InjectMocks
-    private MedicalRecordServiceImpl service;
+    private MedicalRecordService service;
 
     private Patient patient;
     private Doctor doctor;

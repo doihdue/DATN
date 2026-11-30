@@ -6,7 +6,7 @@ import com.demo.be.email.event.MedicalRecordCompletedEvent;
 import com.demo.be.email.listener.EmailEventListener;
 import com.demo.be.email.scheduler.AppointmentReminderScheduler;
 import com.demo.be.email.service.EmailService;
-import com.demo.be.email.service.impl.EmailServiceImpl;
+import com.demo.be.email.service.EmailService;
 import com.demo.be.model.*;
 import com.demo.be.repository.AppointmentRepository;
 import jakarta.mail.internet.MimeMessage;
@@ -40,7 +40,7 @@ class EmailServiceTest {
     @Mock private MimeMessage mimeMessage;
 
     @InjectMocks
-    private EmailServiceImpl service;
+    private EmailService service;
 
     private Patient patient;
     private Doctor doctor;

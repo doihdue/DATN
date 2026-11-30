@@ -6,7 +6,7 @@ import com.demo.be.dto.response.QueueTicketResponse;
 import com.demo.be.exception.BadRequestException;
 import com.demo.be.model.*;
 import com.demo.be.repository.*;
-import com.demo.be.service.impl.QueueServiceImpl;
+import com.demo.be.service.QueueService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -41,7 +41,7 @@ class QueueServiceCheckInTest {
     @Mock private com.demo.be.security.AccessGuard accessGuard;
 
     @InjectMocks
-    private QueueServiceImpl service;
+    private QueueService service;
 
     private ExaminationRoom room;
     private Doctor morningDoctor;
