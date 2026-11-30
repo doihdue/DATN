@@ -2,47 +2,881 @@ package com.demo.be.service;
 
 import com.demo.be.dto.request.CheckInRequest;
 import com.demo.be.dto.response.*;
+import com.demo.be.exception.BadRequestException;
+import com.demo.be.exception.ResourceNotFoundException;
+import com.demo.be.model.*;
+import com.demo.be.repository.*;
+import com.demo.be.security.AccessGuard;
+import com.demo.be.service.WorkScheduleService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Set;
 import java.util.List;
+import java.util.Optional;
+import java.util.stream.Collectors;
+import java.util.HashMap;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.*;
+import org.springframework.web.client.RestTemplate;
 
-public interface QueueService {
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class QueueService {
 
-    // Quầy lễ tân cấp số: tin các trường đặc quyền (bệnh nhân có sẵn, cấp cứu, lịch hẹn, bác sĩ)
-    QueueTicketResponse checkIn(CheckInRequest request);
+    // Các trạng thái vé vẫn đang chiếm chỗ trong hàng đợi (SKIPPED vẫn có thể được gọi lại)
+    private static final Set<String> ACTIVE_TICKET_STATUSES = Set.of("WAITING", "CALLED", "IN_PROGRESS", "SKIPPED");
 
-    // Bệnh nhân tự lấy số online (không đăng nhập): chỉ dùng họ tên, SĐT, ngày sinh, phòng, triệu chứng
-    MyTicketStatusResponse selfCheckIn(CheckInRequest request);
+    private final QueueTicketRepository queueTicketRepository;
+    private final ExaminationRoomRepository examinationRoomRepository;
+    private final DoctorRepository doctorRepository;
+    private final PatientRepository patientRepository;
+    private final UserRepository userRepository;
+    private final WorkScheduleService workScheduleService;
+    private final AppointmentRepository appointmentRepository;
+    private final SimpMessagingTemplate messagingTemplate;
+    private final AccessGuard accessGuard;
 
-    QueueTicketResponse callNext(Long roomId);
+    @Value("${ai.service.url:http://localhost:8000}")
+    private String aiServiceUrl;
 
-    QueueTicketResponse startExamination(Long ticketId);
+    private final RestTemplate restTemplate = new RestTemplate();
 
+    @Transactional
+    public QueueTicketResponse checkIn(CheckInRequest request) {
+        return mapToResponse(issueTicket(request, true));
+    }
 
-    QueueTicketResponse skipTicket(Long ticketId);
+    @Transactional
+    public MyTicketStatusResponse selfCheckIn(CheckInRequest request) {
+        QueueTicket ticket = issueTicket(request, false);
+        return getMyTicketStatus(ticket.getTicketNumber());
+    }
 
-    QueueTicketResponse recallTicket(Long ticketId);
+    // staffDesk = false (bệnh nhân tự lấy số): bỏ qua mã bệnh nhân, bác sĩ, cờ cấp cứu, lịch hẹn
+    // và không sửa hồ sơ bệnh nhân có sẵn, vì endpoint này không yêu cầu đăng nhập
+    private QueueTicket issueTicket(CheckInRequest request, boolean staffDesk) {
+        LocalDate today = LocalDate.now();
+        LocalTime now = LocalTime.now();
 
-    QueueTicketResponse requeueTicket(Long ticketId);
+        // Khoá phòng trong suốt giao dịch: các lượt cấp số cho cùng phòng được xử lý tuần tự
+        ExaminationRoom room = examinationRoomRepository.findByIdForUpdate(request.getExaminationRoomId())
+                .orElseThrow(() -> new ResourceNotFoundException("Phòng khám", "id", request.getExaminationRoomId()));
 
-    QueueTicketResponse setEmergency(Long ticketId);
+        WorkSchedule onDutySchedule = findOnDutySchedule(room.getId(), today, now)
+                .orElseThrow(() -> new BadRequestException("Phòng " + room.getRoomNumber()
+                        + " không còn ca trực nào trong hôm nay, vui lòng chọn phòng khác"));
 
-    QueueTicketResponse transferTicket(Long ticketId, Long targetRoomId, String reason);
+        Doctor doctor = null;
+        if (staffDesk && request.getDoctorId() != null) {
+            doctor = doctorRepository.findById(request.getDoctorId()).orElse(null);
+        }
+        if (doctor == null) {
+            doctor = onDutySchedule.getDoctor();
+        }
 
-    QueueTicketResponse cancelTicket(Long ticketId, String reason);
+        LocalDate dob = request.getPatientDob();
+        if (dob == null && request.getPatientYearOfBirth() != null) {
+            dob = LocalDate.of(request.getPatientYearOfBirth(), 1, 1);
+        }
+        Integer yearOfBirth = request.getPatientYearOfBirth();
+        if (yearOfBirth == null && dob != null) {
+            yearOfBirth = dob.getYear();
+        }
 
-    List<QueueTicketResponse> getRecentTicketsToday();
+        String requestedGender = (request.getPatientGender() != null && !request.getPatientGender().isBlank())
+                ? request.getPatientGender().trim() : "Chưa rõ";
 
-    List<PatientLookupResponse> searchPatients(String keyword);
+        Patient patient = null;
+        if (staffDesk && request.getPatientId() != null) {
+            patient = patientRepository.findById(request.getPatientId()).orElse(null);
+        }
 
-    RoomQueueOverviewResponse getRoomQueueOverview(Long roomId);
+        // Tìm theo Số điện thoại + Họ tên nếu không truyền ID cụ thể.
+        // Không khớp chỉ theo SĐT vì người nhà (bố mẹ - con) thường dùng chung 1 số điện thoại.
+        if (patient == null && request.getPatientPhone() != null && !request.getPatientPhone().trim().isEmpty()) {
+            String requestedName = request.getPatientName().trim();
+            patient = patientRepository.findByPhoneNumber(request.getPatientPhone().trim()).stream()
+                    .filter(p -> p.getFullName() != null && p.getFullName().trim().equalsIgnoreCase(requestedName))
+                    .findFirst()
+                    .orElse(null);
+        }
 
-    RoomQueueOverviewResponse getMyRoomQueueOverview();
+        if (patient == null) {
+            // Tạo mới bệnh nhân với thông tin tiếp đón
+            patient = Patient.builder()
+                    .fullName(request.getPatientName().trim())
+                    .gender(requestedGender)
+                    .dateOfBirth(dob)
+                    .emergencyContactPhone(request.getPatientPhone().trim())
+                    .bloodGroup(null)
+                    .build();
+            patient = patientRepository.save(patient);
+        } else if (staffDesk) {
+            // Cập nhật ngày sinh / giới tính nếu bệnh nhân đã tồn tại và thông tin được điều chỉnh ở quầy
+            boolean changed = false;
+            if (dob != null && !dob.equals(patient.getDateOfBirth())) {
+                patient.setDateOfBirth(dob);
+                changed = true;
+            }
+            if (!"Chưa rõ".equalsIgnoreCase(requestedGender) && !requestedGender.equalsIgnoreCase(patient.getGender())) {
+                patient.setGender(requestedGender);
+                changed = true;
+            }
+            if (request.getPatientName() != null && !request.getPatientName().trim().isEmpty() 
+                    && !request.getPatientName().trim().equalsIgnoreCase(patient.getFullName())) {
+                patient.setFullName(request.getPatientName().trim());
+                changed = true;
+            }
+            if (changed) {
+                patient = patientRepository.save(patient);
+            }
+        }
 
-    List<ClinicDisplayBoardResponse> getClinicDisplayBoard();
+        if (dob == null && patient.getDateOfBirth() != null) {
+            dob = patient.getDateOfBirth();
+            if (yearOfBirth == null) {
+                yearOfBirth = dob.getYear();
+            }
+        }
 
-    MyTicketStatusResponse getMyTicketStatus(String ticketNumber);
+        // Mỗi bệnh nhân chỉ giữ 1 số còn hiệu lực trong ngày
+        Optional<QueueTicket> activeTicket = queueTicketRepository.findPatientActiveTickets(
+                today, patient.getId(), ACTIVE_TICKET_STATUSES).stream().findFirst();
+        if (activeTicket.isPresent()) {
+            QueueTicket existing = activeTicket.get();
+            String existingRoom = existing.getExaminationRoom() != null ? existing.getExaminationRoom().getRoomNumber() : "?";
+            throw new BadRequestException("Bệnh nhân " + patient.getFullName() + " đã có số " + existing.getTicketNumber()
+                    + " tại phòng " + existingRoom + " (" + existing.getStatus() + ") hôm nay. "
+                    + "Hãy huỷ hoặc chuyển phòng cho số cũ thay vì cấp số mới.");
+        }
 
-    MyTicketStatusResponse getMyActiveTicket();
+        // Sinh số thứ tự vé khám theo định dạng [Mã phòng]-[Số thứ tự trong ngày], ví dụ: P.101 -> P101-001
+        String ticketNumber = nextTicketNumber(room, today);
 
-    QueueTicketResponse getTicketById(Long ticketId);
+        // Tính điểm ưu tiên (Priority Score Algorithm)
+        int priorityScore = 0;
+        boolean isEmergency = staffDesk && Boolean.TRUE.equals(request.getIsEmergency());
+        boolean hasAppointment = staffDesk && request.getAppointmentId() != null;
+        if (hasAppointment) {
+            assertValidAppointment(request.getAppointmentId(), patient, today);
+        }
+
+        if (isEmergency) {
+            priorityScore += 100; // Cấp cứu: lên đầu ngay lập tức
+        }
+
+        int currentYear = today.getYear();
+        if (yearOfBirth != null) {
+            int age = currentYear - yearOfBirth;
+            if (age >= 70 || age <= 6) {
+                priorityScore += 30; // Ưu tiên người cao tuổi & trẻ nhỏ
+            }
+        }
+
+        if (hasAppointment) {
+            priorityScore += 20; // Ưu tiên bệnh nhân đã đặt trước
+        }
+
+        // Tính thời gian chờ ước tính: số người đang chờ * thời gian khám trung bình (15 phút)
+        long waitingAhead = queueTicketRepository.findRoomQueueByStatus(
+                today, room.getId(), "WAITING"
+        ).size();
+        int avgConsultTime = (doctor != null && doctor.getAverageConsultationTime() != null)
+                ? doctor.getAverageConsultationTime() : 15;
+        int estimatedMinutes = (int) (waitingAhead * avgConsultTime);
+
+        QueueTicket ticket = QueueTicket.builder()
+                .ticketNumber(ticketNumber)
+                .ticketDate(today)
+                .examinationRoom(room)
+                .doctor(doctor)
+                .patient(patient)
+                .patientName(request.getPatientName().trim())
+                .patientPhone(request.getPatientPhone().trim())
+                .patientDob(dob)
+                .patientYearOfBirth(yearOfBirth)
+                .patientGender(patient.getGender() != null ? patient.getGender() : requestedGender)
+                .isEmergency(isEmergency)
+                .hasAppointment(hasAppointment)
+                .priorityScore(priorityScore)
+                .status("WAITING")
+                .checkInTime(now)
+                .estimatedWaitingMinutes(estimatedMinutes)
+                .notes(request.getNotes())
+                .build();
+
+        QueueTicket saved = queueTicketRepository.save(ticket);
+        log.info("-> Tiếp đón thành công: Vé số {} cho bệnh nhân {} (Điểm ưu tiên: {})", 
+                ticketNumber, request.getPatientName(), priorityScore);
+
+        // Broadcast sự kiện Real-time qua WebSocket
+        broadcastQueueEvent("TICKET_CREATED", saved, "Đã cấp số thứ tự mới: " + ticketNumber);
+
+        return saved;
+    }
+
+    // Chỉ cộng điểm "đã đặt lịch" khi lịch hẹn có thật, đúng ngày, đúng bệnh nhân và chưa huỷ / chưa khám
+    private void assertValidAppointment(Long appointmentId, Patient patient, LocalDate today) {
+        Appointment appointment = appointmentRepository.findById(appointmentId)
+                .orElseThrow(() -> new BadRequestException("Lịch hẹn không tồn tại"));
+        boolean samePatient = appointment.getPatient() != null && appointment.getPatient().getId().equals(patient.getId());
+        boolean usable = !"CANCELLED".equals(appointment.getStatus()) && !"COMPLETED".equals(appointment.getStatus());
+        if (!samePatient || !today.equals(appointment.getAppointmentDate()) || !usable) {
+            throw new BadRequestException("Lịch hẹn " + appointment.getAppointmentCode()
+                    + " không hợp lệ cho bệnh nhân này trong hôm nay");
+        }
+    }
+
+    @Transactional
+    public QueueTicketResponse callNext(Long roomId) {
+        LocalDate today = LocalDate.now();
+        ExaminationRoom room = examinationRoomRepository.findById(roomId)
+                .orElseThrow(() -> new ResourceNotFoundException("Phòng khám", "id", roomId));
+        assertCurrentDoctorOnDutyInRoom(roomId);
+        assertNoTicketBeingCalled(roomId, today);
+
+        // Lấy danh sách bệnh nhân đang chờ sắp xếp theo điểm ưu tiên DESC, giờ check-in ASC
+        List<QueueTicket> waitingList = queueTicketRepository
+                .findRoomQueueByStatus(today, roomId, "WAITING");
+
+        if (waitingList.isEmpty()) {
+            throw new BadRequestException("Không còn bệnh nhân nào đang chờ tại phòng " + room.getRoomNumber());
+        }
+
+        // Bệnh nhân có điểm ưu tiên cao nhất tiếp theo
+        QueueTicket nextTicket = waitingList.get(0);
+        nextTicket.setStatus("CALLED");
+        nextTicket.setCallTime(LocalTime.now());
+
+        QueueTicket saved = queueTicketRepository.save(nextTicket);
+        log.info("-> Gọi số tiếp theo tại phòng {}: Vé {}", room.getRoomNumber(), saved.getTicketNumber());
+
+        broadcastQueueEvent("TICKET_CALLED", saved, "Mời số " + saved.getTicketNumber() + " vào phòng " + room.getRoomNumber());
+        return mapToResponse(saved);
+    }
+
+    @Transactional
+    public QueueTicketResponse startExamination(Long ticketId) {
+        QueueTicket ticket = queueTicketRepository.findById(ticketId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "id", ticketId));
+        assertCurrentDoctorOnDutyInRoom(ticket.getExaminationRoom().getId());
+
+        ticket.setStatus("IN_PROGRESS");
+        ticket.setStartTime(LocalTime.now());
+        QueueTicket saved = queueTicketRepository.save(ticket);
+        log.info("-> Bắt đầu khám vé {}", saved.getTicketNumber());
+
+        broadcastQueueEvent("TICKET_STARTED", saved, "Đang khám số " + saved.getTicketNumber());
+        return mapToResponse(saved);
+    }
+
+    @Transactional
+    public QueueTicketResponse skipTicket(Long ticketId) {
+        QueueTicket ticket = queueTicketRepository.findById(ticketId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "id", ticketId));
+        assertCurrentDoctorOnDutyInRoom(ticket.getExaminationRoom().getId());
+
+        if (!"CALLED".equals(ticket.getStatus())) {
+            throw new BadRequestException("Chỉ có thể đánh dấu vắng mặt cho số đang được gọi");
+        }
+
+        ticket.setStatus("SKIPPED");
+        QueueTicket saved = queueTicketRepository.save(ticket);
+        log.info("-> Bỏ qua lượt vé {}", saved.getTicketNumber());
+
+        broadcastQueueEvent("TICKET_SKIPPED", saved, "Bỏ qua lượt số " + saved.getTicketNumber());
+        return mapToResponse(saved);
+    }
+
+    @Transactional
+    public QueueTicketResponse recallTicket(Long ticketId) {
+        QueueTicket ticket = queueTicketRepository.findById(ticketId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "id", ticketId));
+        Long roomId = ticket.getExaminationRoom().getId();
+        assertCurrentDoctorOnDutyInRoom(roomId);
+
+        if (!"SKIPPED".equals(ticket.getStatus())) {
+            throw new BadRequestException("Chỉ có thể gọi lại số đang nằm trong danh sách nhỡ lượt");
+        }
+        assertNoTicketBeingCalled(roomId, ticket.getTicketDate());
+
+        ticket.setStatus("CALLED");
+        ticket.setCallTime(LocalTime.now());
+        QueueTicket saved = queueTicketRepository.save(ticket);
+        log.info("-> Gọi lại vé đã nhỡ {}", saved.getTicketNumber());
+
+        broadcastQueueEvent("TICKET_RECALLED", saved, "Gọi lại số nhỡ " + saved.getTicketNumber());
+        return mapToResponse(saved);
+    }
+
+    @Transactional
+    public QueueTicketResponse requeueTicket(Long ticketId) {
+        QueueTicket ticket = queueTicketRepository.findById(ticketId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "id", ticketId));
+
+        if (!"SKIPPED".equals(ticket.getStatus())) {
+            throw new BadRequestException("Chỉ có thể đưa lại hàng đợi cho số đang nhỡ lượt (trạng thái hiện tại: " + ticket.getStatus() + ")");
+        }
+
+        // Người bệnh vắng mặt đã quay lại: xếp lên đầu nhóm thường (vẫn đứng sau các ca cấp cứu)
+        if (!Boolean.TRUE.equals(ticket.getIsEmergency())) {
+            int topNormalScore = queueTicketRepository
+                    .findRoomQueueByStatus(
+                            ticket.getTicketDate(), ticket.getExaminationRoom().getId(), "WAITING").stream()
+                    .filter(t -> !Boolean.TRUE.equals(t.getIsEmergency()))
+                    .mapToInt(t -> t.getPriorityScore() != null ? t.getPriorityScore() : 0)
+                    .max()
+                    .orElse(0);
+            int currentScore = ticket.getPriorityScore() != null ? ticket.getPriorityScore() : 0;
+            ticket.setPriorityScore(Math.max(currentScore, topNormalScore + 1));
+        }
+
+        ticket.setStatus("WAITING");
+        String requeueNote = "[Đã quay lại, đưa lại hàng đợi]";
+        ticket.setNotes(ticket.getNotes() != null ? ticket.getNotes() + " " + requeueNote : requeueNote);
+
+        QueueTicket saved = queueTicketRepository.save(ticket);
+        log.info("-> Đưa vé nhỡ lượt {} trở lại hàng đợi (điểm ưu tiên mới: {})", saved.getTicketNumber(), saved.getPriorityScore());
+
+        broadcastQueueEvent("TICKET_REQUEUED", saved, "Số " + saved.getTicketNumber() + " đã được đưa lại hàng đợi");
+        return mapToResponse(saved);
+    }
+
+    @Transactional
+    public QueueTicketResponse setEmergency(Long ticketId) {
+        QueueTicket ticket = queueTicketRepository.findById(ticketId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "id", ticketId));
+        accessGuard.assertDoctorWorksInRoom(ticket.getExaminationRoom());
+
+        ticket.setIsEmergency(true);
+        ticket.setPriorityScore(ticket.getPriorityScore() + 100);
+        QueueTicket saved = queueTicketRepository.save(ticket);
+        log.info("-> Đặt ưu tiên khẩn cấp cho vé {}", saved.getTicketNumber());
+
+        broadcastQueueEvent("TICKET_EMERGENCY", saved, "Ưu tiên cấp cứu số " + saved.getTicketNumber());
+        return mapToResponse(saved);
+    }
+
+    @Transactional
+    public QueueTicketResponse transferTicket(Long ticketId, Long targetRoomId, String reason) {
+        QueueTicket ticket = queueTicketRepository.findById(ticketId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "id", ticketId));
+        accessGuard.assertDoctorWorksInRoom(ticket.getExaminationRoom());
+
+        if (!"WAITING".equals(ticket.getStatus()) && !"SKIPPED".equals(ticket.getStatus())) {
+            throw new BadRequestException("Chỉ có thể chuyển phòng cho lượt khám đang chờ hoặc nhỡ lượt (trạng thái hiện tại: " + ticket.getStatus() + ")");
+        }
+
+        ExaminationRoom oldRoom = ticket.getExaminationRoom();
+        if (oldRoom != null && oldRoom.getId().equals(targetRoomId)) {
+            throw new BadRequestException("Lượt khám hiện đã thuộc phòng khám này!");
+        }
+
+        ExaminationRoom newRoom = examinationRoomRepository.findById(targetRoomId)
+                .orElseThrow(() -> new ResourceNotFoundException("Phòng khám đích", "id", targetRoomId));
+
+        // Tìm bác sĩ đang trực tại phòng đích hôm nay
+        LocalDate today = LocalDate.now();
+        WorkSchedule newSchedule = findOnDutySchedule(newRoom.getId(), today, LocalTime.now())
+                .orElseThrow(() -> new BadRequestException("Phòng " + newRoom.getRoomNumber()
+                        + " không còn ca trực nào trong hôm nay, không thể chuyển bệnh nhân sang"));
+        Doctor newDoctor = newSchedule.getDoctor();
+
+        String oldRoomNum = oldRoom != null ? oldRoom.getRoomNumber() : "Chưa rõ";
+        String noteTransfer = String.format("[Chuyển từ %s -> %s: %s]", oldRoomNum, newRoom.getRoomNumber(),
+                (reason != null && !reason.trim().isEmpty()) ? reason.trim() : "Điều phối tải");
+
+        String newNotes = ticket.getNotes() != null ? ticket.getNotes() + " " + noteTransfer : noteTransfer;
+
+        ticket.setExaminationRoom(newRoom);
+        ticket.setDoctor(newDoctor);
+        ticket.setStatus("WAITING"); // Đưa vào hàng chờ phòng mới
+        ticket.setNotes(newNotes);
+
+        QueueTicket saved = queueTicketRepository.save(ticket);
+        log.info("-> Đã chuyển lượt {} từ phòng {} sang phòng {} (Bác sĩ: {})",
+                ticket.getTicketNumber(), oldRoomNum, newRoom.getRoomNumber(),
+                newDoctor != null ? newDoctor.getFullName() : "Chưa có");
+
+        broadcastQueueEvent("TICKET_TRANSFERRED", saved, "Chuyển số " + saved.getTicketNumber() + " sang phòng " + newRoom.getRoomNumber());
+        return mapToResponse(saved);
+    }
+
+    @Transactional
+    public QueueTicketResponse cancelTicket(Long ticketId, String reason) {
+        QueueTicket ticket = queueTicketRepository.findById(ticketId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "id", ticketId));
+        accessGuard.assertDoctorWorksInRoom(ticket.getExaminationRoom());
+
+        if ("COMPLETED".equals(ticket.getStatus())) {
+            throw new BadRequestException("Không thể hủy lượt khám đã hoàn thành!");
+        }
+
+        ticket.setStatus("CANCELLED");
+        String cancelNote = String.format("[Đã hủy: %s]", (reason != null && !reason.trim().isEmpty()) ? reason.trim() : "Người bệnh xin hủy");
+        ticket.setNotes(ticket.getNotes() != null ? ticket.getNotes() + " " + cancelNote : cancelNote);
+
+        QueueTicket saved = queueTicketRepository.save(ticket);
+        log.info("-> Đã hủy lượt khám: {} (Lý do: {})", ticket.getTicketNumber(), reason);
+
+        broadcastQueueEvent("TICKET_CANCELLED", saved, "Đã hủy lượt số " + saved.getTicketNumber());
+        return mapToResponse(saved);
+    }
+
+    public List<QueueTicketResponse> getRecentTicketsToday() {
+        LocalDate today = LocalDate.now();
+        return queueTicketRepository.findTop20ByTicketDateOrderByCheckInTimeDesc(today)
+                .stream()
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+    }
+
+    public List<PatientLookupResponse> searchPatients(String keyword) {
+        if (keyword == null || keyword.trim().isEmpty()) {
+            return List.of();
+        }
+        String kw = keyword.trim();
+        List<Patient> patients = patientRepository.searchPatients(kw);
+        return patients.stream()
+                .map(p -> PatientLookupResponse.builder()
+                        .id(p.getId())
+                        .fullName(p.getFullName())
+                        .phoneNumber(p.getPhoneNumber())
+                        .dateOfBirth(p.getDateOfBirth())
+                        .gender(p.getGender())
+                        .nationalId(p.getNationalId())
+                        .address(p.getAddress())
+                        .bloodGroup(p.getBloodGroup())
+                        .allergies(p.getAllergies())
+                        .emergencyContactName(p.getEmergencyContactName())
+                        .emergencyContactPhone(p.getEmergencyContactPhone())
+                        .build())
+                .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public QueueTicketResponse getTicketById(Long ticketId) {
+        QueueTicket ticket = queueTicketRepository.findById(ticketId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "id", ticketId));
+
+        return mapToResponse(ticket);
+    }
+
+    @Transactional(readOnly = true)
+    public RoomQueueOverviewResponse getRoomQueueOverview(Long roomId) {
+        LocalDate today = LocalDate.now();
+        ExaminationRoom room = examinationRoomRepository.findById(roomId)
+                .orElseThrow(() -> new ResourceNotFoundException("Phòng khám", "id", roomId));
+
+        // Tìm bác sĩ đang trực tại phòng
+        Doctor doctor = findOnDutySchedule(roomId, today, LocalTime.now()).map(WorkSchedule::getDoctor).orElse(null);
+
+        return buildRoomOverview(room, doctor);
+    }
+
+    /**
+     * Dựng tổng quan hàng đợi của một phòng: lấy toàn bộ vé hôm nay của phòng bằng 1 truy vấn
+     * rồi chia theo trạng thái trong bộ nhớ.
+     */
+    private RoomQueueOverviewResponse buildRoomOverview(ExaminationRoom room, Doctor doctor) {
+        List<QueueTicket> allTickets = queueTicketRepository
+                .findRoomQueue(LocalDate.now(), room.getId());
+
+        QueueTicket examining = allTickets.stream()
+                .filter(t -> "IN_PROGRESS".equals(t.getStatus()))
+                .findFirst().orElse(null);
+
+        QueueTicket called = allTickets.stream()
+                .filter(t -> "CALLED".equals(t.getStatus()))
+                .findFirst().orElse(null);
+
+        List<QueueTicketResponse> waiting = allTickets.stream()
+                .filter(t -> "WAITING".equals(t.getStatus()))
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+
+        List<QueueTicketResponse> resultsReady = allTickets.stream()
+                .filter(t -> "RESULTS_READY".equals(t.getStatus()))
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+
+        List<QueueTicketResponse> waitingForResults = allTickets.stream()
+                .filter(t -> "WAITING_FOR_RESULTS".equals(t.getStatus()))
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+
+        List<QueueTicketResponse> skipped = allTickets.stream()
+                .filter(t -> "SKIPPED".equals(t.getStatus()))
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+
+        List<QueueTicketResponse> completed = allTickets.stream()
+                .filter(t -> "COMPLETED".equals(t.getStatus()))
+                .map(this::mapToResponse)
+                .collect(Collectors.toList());
+
+        int avgTime = (doctor != null && doctor.getAverageConsultationTime() != null)
+                ? doctor.getAverageConsultationTime() : 15;
+        int estimatedWait = (waiting.size() + resultsReady.size()) * avgTime;
+
+        return RoomQueueOverviewResponse.builder()
+                .examinationRoomId(room.getId())
+                .roomNumber(room.getRoomNumber())
+                .roomName(room.getRoomName())
+                .floor(room.getFloor())
+                .doctorId(doctor != null ? doctor.getId() : null)
+                .doctorName(doctor != null ? doctor.getFullName() : null)
+                .specialtyName(doctor != null && doctor.getSpecialty() != null ? doctor.getSpecialty().getName() : null)
+                .currentExaminingTicket(examining != null ? mapToResponse(examining) : null)
+                .currentCalledTicket(called != null ? mapToResponse(called) : null)
+                .waitingTickets(waiting)
+                .resultsReadyTickets(resultsReady)
+                .waitingForResultsTickets(waitingForResults)
+                .skippedTickets(skipped)
+                .completedTickets(completed)
+                .totalWaitingCount(waiting.size() + resultsReady.size())
+                .totalExaminedCount(completed.size())
+                .estimatedWaitMinutes(estimatedWait)
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public RoomQueueOverviewResponse getMyRoomQueueOverview() {
+        Doctor doctor = getCurrentDoctor();
+        LocalDate today = LocalDate.now();
+        LocalTime now = LocalTime.now();
+
+        List<WorkSchedule> todaySchedules = workScheduleService.getActiveDoctorSchedulesToday(doctor.getId());
+        if (todaySchedules.isEmpty()) {
+            throw new BadRequestException("Hôm nay bạn không có ca trực nào tại phòng khám");
+        }
+
+        // Ca đang diễn ra / sắp tới gần nhất; nếu các ca đã hết giờ thì lấy ca cuối để bác sĩ khám nốt bệnh nhân còn lại
+        WorkSchedule schedule = todaySchedules.stream()
+                .filter(ws -> ws.getEndTime() == null || ws.getEndTime().isAfter(now))
+                .findFirst()
+                .orElse(todaySchedules.get(todaySchedules.size() - 1));
+
+        // Đã biết phòng và bác sĩ từ ca trực, không cần tra lại phòng / ca trực của phòng
+        return buildRoomOverview(schedule.getExaminationRoom(), doctor);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ClinicDisplayBoardResponse> getClinicDisplayBoard() {
+        LocalDate today = LocalDate.now();
+        List<ExaminationRoom> rooms = examinationRoomRepository.findExamRooms();
+        List<ClinicDisplayBoardResponse> displayList = new ArrayList<>();
+
+        for (ExaminationRoom room : rooms) {
+            List<QueueTicket> tickets = queueTicketRepository
+                    .findRoomQueue(today, room.getId());
+
+            QueueTicket examining = tickets.stream()
+                    .filter(t -> "IN_PROGRESS".equals(t.getStatus()))
+                    .findFirst().orElse(null);
+
+            QueueTicket called = tickets.stream()
+                    .filter(t -> "CALLED".equals(t.getStatus()))
+                    .findFirst().orElse(null);
+
+            List<String> upcoming = tickets.stream()
+                    .filter(t -> "WAITING".equals(t.getStatus()))
+                    .limit(4)
+                    .map(QueueTicket::getTicketNumber)
+                    .collect(Collectors.toList());
+
+            long waitingCount = tickets.stream().filter(t -> "WAITING".equals(t.getStatus())).count();
+
+            Doctor doc = null;
+            doc = findOnDutySchedule(room.getId(), today, LocalTime.now()).map(WorkSchedule::getDoctor).orElse(null);
+
+            displayList.add(ClinicDisplayBoardResponse.builder()
+                    .roomId(room.getId())
+                    .roomNumber(room.getRoomNumber())
+                    .roomName(room.getRoomName())
+                    .floor(room.getFloor())
+                    .doctorName(doc != null ? doc.getFullName() : "Đang cập nhật")
+                    .specialtyName(doc != null && doc.getSpecialty() != null ? doc.getSpecialty().getName() : "")
+                    .currentExaminingTicketNumber(examining != null ? examining.getTicketNumber() : "--")
+                    .currentExaminingPatientName(examining != null ? maskName(examining.getPatientName()) : "")
+                    .currentCalledTicketNumber(called != null ? called.getTicketNumber() : "--")
+                    .currentCalledPatientName(called != null ? maskName(called.getPatientName()) : "")
+                    .upcomingTicketNumbers(upcoming)
+                    .waitingCount((int) waitingCount)
+                    .build());
+        }
+
+        return displayList;
+    }
+
+    @Transactional(readOnly = true)
+    public MyTicketStatusResponse getMyTicketStatus(String ticketNumber) {
+        LocalDate today = LocalDate.now();
+        QueueTicket ticket = queueTicketRepository.findByTicketNumberAndTicketDate(ticketNumber.trim().toUpperCase(), today)
+                .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "mã số", ticketNumber));
+
+        ExaminationRoom room = ticket.getExaminationRoom();
+        Doctor doc = ticket.getDoctor();
+
+        int aheadCount = 0;
+        int position = 0;
+        int waitMinutes = 0;
+
+        if ("WAITING".equals(ticket.getStatus()) && room != null) {
+            aheadCount = (int) queueTicketRepository.countWaitingAhead(
+                    today, room.getId(), ticket.getPriorityScore(), ticket.getCheckInTime()
+            );
+            position = aheadCount + 1;
+            waitMinutes = predictWaitingTimeWithML(aheadCount, doc, ticket);
+        }
+
+        return MyTicketStatusResponse.builder()
+                .ticketNumber(ticket.getTicketNumber())
+                .ticketDate(ticket.getTicketDate())
+                .patientName(canSeeFullName(ticket) ? ticket.getPatientName() : maskName(ticket.getPatientName()))
+                .status(ticket.getStatus())
+                .priorityScore(ticket.getPriorityScore())
+                .roomId(room != null ? room.getId() : null)
+                .roomNumber(room != null ? room.getRoomNumber() : null)
+                .roomName(room != null ? room.getRoomName() : null)
+                .floor(room != null ? room.getFloor() : null)
+                .doctorName(doc != null ? doc.getFullName() : null)
+                .specialtyName(doc != null && doc.getSpecialty() != null ? doc.getSpecialty().getName() : null)
+                .checkInTime(ticket.getCheckInTime())
+                .callTime(ticket.getCallTime())
+                .positionInQueue(position)
+                .waitingAheadCount(aheadCount)
+                .estimatedWaitingMinutes(waitMinutes)
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public MyTicketStatusResponse getMyActiveTicket() {
+        LocalDate today = LocalDate.now();
+        List<QueueTicket> tickets = new ArrayList<>();
+
+        // 1. Kiểm tra từ SecurityContext nếu người dùng đã đăng nhập
+        try {
+            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+            if (auth != null && auth.isAuthenticated() && !"anonymousUser".equals(auth.getName())) {
+                String username = auth.getName();
+                tickets.addAll(queueTicketRepository.findTodayTicketsByUsername(today, username));
+                if (tickets.isEmpty()) {
+                    User user = userRepository.findByUsername(username).orElse(null);
+                    if (user != null && user.getPhoneNumber() != null && !user.getPhoneNumber().trim().isEmpty()) {
+                        tickets.addAll(queueTicketRepository.findTodayTicketsByPhone(today, user.getPhoneNumber().trim()));
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.debug("Lỗi khi kiểm tra Authentication trong getMyActiveTicket: {}", e.getMessage());
+        }
+
+        // Người chưa đăng nhập không được tra phiếu theo SĐT tuỳ ý: chỉ tra bằng số vé (tên đã che)
+        if (tickets.isEmpty()) {
+            return null;
+        }
+
+        // Ưu tiên vé đang hoạt động (WAITING, CALLED, IN_PROGRESS)
+        QueueTicket target = tickets.stream()
+                .filter(t -> !"COMPLETED".equals(t.getStatus()) && !"CANCELLED".equals(t.getStatus()))
+                .findFirst()
+                .orElse(tickets.get(0));
+
+        return getMyTicketStatus(target.getTicketNumber());
+    }
+
+    /**
+     * Ca trực của phòng tại thời điểm {@code time}: ưu tiên ca đang diễn ra,
+     * nếu chưa tới ca nào thì lấy ca sắp tới gần nhất. Bỏ qua ca đã huỷ hoặc đã kết thúc.
+     */
+    private Optional<WorkSchedule> findOnDutySchedule(Long roomId, LocalDate date, LocalTime time) {
+        return workScheduleService.findOnDutySchedule(roomId, date, time);
+    }
+
+    private Doctor getCurrentDoctor() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()) {
+            throw new BadRequestException("Không xác định được tài khoản bác sĩ đang đăng nhập");
+        }
+        User user = userRepository.findByUsername(auth.getName())
+                .orElseThrow(() -> new ResourceNotFoundException("User", "username", auth.getName()));
+        if (!(user.getPerson() instanceof Doctor doctor)) {
+            throw new BadRequestException("Tài khoản hiện tại không gắn với hồ sơ bác sĩ");
+        }
+        return doctor;
+    }
+
+    /**
+     * Chỉ bác sĩ có ca trực hôm nay tại phòng mới được gọi số / khám cho phòng đó,
+     * tránh việc bác sĩ khác (hoặc chọn nhầm phòng) gọi bệnh nhân của phòng khác.
+     */
+    private void assertCurrentDoctorOnDutyInRoom(Long roomId) {
+        Doctor doctor = getCurrentDoctor();
+        boolean onDuty = workScheduleService.isDoctorOnDutyInRoom(doctor.getId(), roomId, LocalDate.now());
+        if (!onDuty) {
+            throw new BadRequestException("Bạn không có ca trực hôm nay tại phòng khám này");
+        }
+    }
+
+    // Mỗi phòng chỉ mời một bệnh nhân tại một thời điểm, tránh TV gọi chồng số
+    private void assertNoTicketBeingCalled(Long roomId, LocalDate date) {
+        queueTicketRepository.findRoomQueueByStatus(date, roomId, "CALLED")
+                .stream().findFirst()
+                .ifPresent(called -> {
+                    throw new BadRequestException("Số " + called.getTicketNumber()
+                            + " đang được mời vào phòng, vui lòng cho vào khám hoặc đánh dấu vắng mặt trước");
+                });
+    }
+
+    // Số thứ tự tiếp theo = số lớn nhất đã cấp trong ngày của phòng + 1.
+    // Không dùng "đếm số vé + 1" vì vé đã chuyển sang phòng khác vẫn giữ số cũ, đếm lại sẽ sinh trùng.
+    private String nextTicketNumber(ExaminationRoom room, LocalDate date) {
+        String roomCode = room.getRoomNumber().replace(".", "").replace(" ", "").toUpperCase();
+        String prefix = roomCode + "-";
+        int maxSequence = queueTicketRepository.findTicketNumbersByDateAndPrefix(date, prefix).stream()
+                .map(number -> number.substring(prefix.length()))
+                .filter(suffix -> suffix.matches("\\d+"))
+                .mapToInt(Integer::parseInt)
+                .max()
+                .orElse(0);
+        return String.format("%s%03d", prefix, maxSequence + 1);
+    }
+
+    private void broadcastQueueEvent(String eventType, QueueTicket ticket, String message) {
+        try {
+            ExaminationRoom room = ticket.getExaminationRoom();
+            Doctor doc = ticket.getDoctor();
+
+            QueueEventMessage event = QueueEventMessage.builder()
+                    .eventType(eventType)
+                    .ticketId(ticket.getId())
+                    .ticketNumber(ticket.getTicketNumber())
+                    .patientName(ticket.getPatientName())
+                    .roomId(room != null ? room.getId() : null)
+                    .roomNumber(room != null ? room.getRoomNumber() : null)
+                    .doctorName(doc != null ? doc.getFullName() : null)
+                    .status(ticket.getStatus())
+                    .priorityScore(ticket.getPriorityScore())
+                    .message(message)
+                    .build();
+
+            // Broadcast toàn phòng khám (cho TV sảnh chờ)
+            messagingTemplate.convertAndSend("/topic/queue/clinic", event);
+
+            // Broadcast riêng cho phòng khám (cho lễ tân và bác sĩ của phòng đó)
+            if (room != null) {
+                messagingTemplate.convertAndSend("/topic/queue/room/" + room.getId(), event);
+            }
+        } catch (Exception e) {
+            log.error("Lỗi khi gửi WebSocket message: {}", e.getMessage());
+        }
+    }
+
+    // Nhân viên y tế và chính chủ phiếu (bệnh nhân đã đăng nhập) thấy đủ họ tên; người khác chỉ thấy tên đã che
+    private boolean canSeeFullName(QueueTicket ticket) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getName())) {
+            return false;
+        }
+        boolean medicalStaff = auth.getAuthorities().stream().map(a -> a.getAuthority())
+                .anyMatch(r -> r.equals("ROLE_ADMIN") || r.equals("ROLE_STAFF") || r.equals("ROLE_DOCTOR") || r.equals("ROLE_LAB_TECH"));
+        if (medicalStaff) {
+            return true;
+        }
+        Patient owner = ticket.getPatient();
+        return owner != null && owner.getUser() != null && auth.getName().equals(owner.getUser().getUsername());
+    }
+
+    private String maskName(String name) {
+        if (name == null || name.isBlank()) return "";
+        String[] parts = name.trim().split("\\s+");
+        if (parts.length == 1) return parts[0];
+        // Ẩn tên đệm để bảo mật thông tin trên TV công cộng: "Nguyễn Văn Hùng" -> "Nguyễn V. Hùng"
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i == 0 || i == parts.length - 1) {
+                sb.append(parts[i]).append(" ");
+            } else {
+                sb.append(parts[i].charAt(0)).append(". ");
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    private QueueTicketResponse mapToResponse(QueueTicket ticket) {
+        ExaminationRoom room = ticket.getExaminationRoom();
+        Doctor doc = ticket.getDoctor();
+
+        return QueueTicketResponse.builder()
+                .id(ticket.getId())
+                .patientId(ticket.getPatient() != null ? ticket.getPatient().getId() : null)
+                .ticketNumber(ticket.getTicketNumber())
+                .ticketDate(ticket.getTicketDate())
+                .patientName(ticket.getPatientName())
+                .patientPhone(ticket.getPatientPhone())
+                .patientYearOfBirth(ticket.getPatientYearOfBirth() != null ? ticket.getPatientYearOfBirth() : (ticket.getPatientDob() != null ? ticket.getPatientDob().getYear() : null))
+                .patientDob(ticket.getPatientDob() != null ? ticket.getPatientDob() : (ticket.getPatient() != null ? ticket.getPatient().getDateOfBirth() : null))
+                .patientGender(ticket.getPatientGender() != null ? ticket.getPatientGender() : (ticket.getPatient() != null ? ticket.getPatient().getGender() : "Chưa rõ"))
+                .isEmergency(ticket.getIsEmergency())
+                .hasAppointment(ticket.getHasAppointment())
+                .priorityScore(ticket.getPriorityScore())
+                .status(ticket.getStatus())
+                .checkInTime(ticket.getCheckInTime())
+                .callTime(ticket.getCallTime())
+                .startTime(ticket.getStartTime())
+                .endTime(ticket.getEndTime())
+                .estimatedWaitingMinutes(ticket.getEstimatedWaitingMinutes())
+                .notes(ticket.getNotes())
+                .examinationRoomId(room != null ? room.getId() : null)
+                .roomNumber(room != null ? room.getRoomNumber() : null)
+                .roomName(room != null ? room.getRoomName() : null)
+                .doctorId(doc != null ? doc.getId() : null)
+                .doctorName(doc != null ? doc.getFullName() : null)
+                .specialtyName(doc != null && doc.getSpecialty() != null ? doc.getSpecialty().getName() : null)
+                .build();
+    }
+
+    private int predictWaitingTimeWithML(int aheadCount, Doctor doc, QueueTicket ticket) {
+        if (aheadCount <= 0) return 2;
+        int defaultWait = aheadCount * (doc != null && doc.getAverageConsultationTime() != null ? doc.getAverageConsultationTime() : 15);
+        try {
+            Map<String, Object> req = new HashMap<>();
+            req.put("waiting_ahead", aheadCount);
+            req.put("emergency_ahead", 0);
+            req.put("specialty_id", (doc != null && doc.getSpecialty() != null && doc.getSpecialty().getId() != null) ? doc.getSpecialty().getId() : 1);
+            req.put("doctor_exp", (doc != null && doc.getYearsOfExperience() != null) ? doc.getYearsOfExperience() : 8);
+            req.put("has_appointment", Boolean.TRUE.equals(ticket.getHasAppointment()) ? 1 : 0);
+            req.put("hour_of_day", LocalTime.now().getHour());
+            req.put("day_of_week", LocalDate.now().getDayOfWeek().getValue() - 1);
+            req.put("is_morning", LocalTime.now().getHour() < 12 ? 1 : 0);
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            HttpEntity<Map<String, Object>> entity = new HttpEntity<>(req, headers);
+
+            ResponseEntity<Map> res = restTemplate.postForEntity(aiServiceUrl + "/api/ai/predict-waiting-time", entity, Map.class);
+            if (res.getStatusCode().is2xxSuccessful() && res.getBody() != null) {
+                Map<String, Object> data = (Map<String, Object>) res.getBody().get("data");
+                if (data != null && data.containsKey("predicted_minutes")) {
+                    return ((Number) data.get("predicted_minutes")).intValue();
+                }
+            }
+        } catch (Exception e) {
+            log.warn("AI Service prediction unavailable, using heuristic waiting time: {}", e.getMessage());
+        }
+        return defaultWait;
+    }
 }

@@ -14,7 +14,7 @@ import com.demo.be.repository.*;
 import com.demo.be.service.ai.GeminiClient;
 import com.demo.be.service.ai.GeminiClient.Turn;
 import com.demo.be.service.ai.RuleBasedChatAdvisor;
-import com.demo.be.service.impl.AiChatServiceImpl;
+import com.demo.be.service.AiChatService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,11 +45,11 @@ class AiChatServiceTest {
     @Mock private AppointmentService appointmentService;
 
     private final RuleBasedChatAdvisor ruleAdvisor = new RuleBasedChatAdvisor();
-    private AiChatServiceImpl service;
+    private AiChatService service;
 
     @BeforeEach
     void setUp() {
-        service = new AiChatServiceImpl(sessionRepository, messageRepository, specialtyRepository,
+        service = new AiChatService(sessionRepository, messageRepository, specialtyRepository,
                 userRepository, patientRepository, geminiClient, ruleAdvisor,
                 new ChatBookingAssistant(appointmentService), new ObjectMapper());
 

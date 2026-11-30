@@ -9,7 +9,7 @@ import com.demo.be.model.LabCategory;
 import com.demo.be.model.LabService;
 import com.demo.be.repository.LabCategoryRepository;
 import com.demo.be.repository.LabServiceRepository;
-import com.demo.be.service.impl.LabCatalogServiceImpl;
+import com.demo.be.service.LabCatalogService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -31,7 +31,7 @@ class LabCatalogServiceTest {
     @Mock private LabCategoryRepository labCategoryRepository;
 
     @InjectMocks
-    private LabCatalogServiceImpl service;
+    private LabCatalogService service;
 
     private final LabCategory imaging = LabCategory.builder().id(7L).name("Chẩn đoán hình ảnh")
             .department(LabCategory.CHAN_DOAN_HINH_ANH).build();
