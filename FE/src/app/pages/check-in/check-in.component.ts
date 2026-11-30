@@ -153,8 +153,8 @@ import { toIsoDate } from '../../utils/date.utils';
                       }
                     </div>
                   </div>
-                  <button class="btn btn-sm btn-outline-danger" (click)="resetFormToNew()" title="Hủy liên kết hồ sơ">
-                    <i class="bi bi-x-lg"></i>
+                  <button type="button" class="btn btn-sm btn-outline-danger" (click)="resetFormToNew()" title="Hủy liên kết hồ sơ">
+                    <i class="bi bi-x-lg"></i> Bỏ chọn
                   </button>
                 </div>
               }
@@ -179,12 +179,13 @@ import { toIsoDate } from '../../utils/date.utils';
                       name="patientName"
                       placeholder="Ví dụ: Nguyễn Văn An"
                       class="form-control"
+                      [readonly]="!!selectedPatient()"
                       required
                     />
                   </div>
                   <div class="form-group flex-1">
                     <label class="form-label required">Giới tính</label>
-                    <select [(ngModel)]="form.patientGender" name="patientGender" class="form-control" required>
+                    <select [(ngModel)]="form.patientGender" name="patientGender" class="form-control" [disabled]="!!selectedPatient()" required>
                       <option value="Nam">Nam</option>
                       <option value="Nữ">Nữ</option>
                       <option value="Khác">Khác</option>
@@ -215,6 +216,7 @@ import { toIsoDate } from '../../utils/date.utils';
                       (change)="onDobChange()"
                       [max]="todayString"
                       class="form-control"
+                      [readonly]="!!selectedPatient()"
                       required
                     />
                     <small class="form-hint">
@@ -1278,6 +1280,11 @@ export class CheckInComponent implements OnInit, OnDestroy {
     if (!kw) {
       this.lookupResults.set([]);
       this.hasSearched.set(false);
+      // Xóa ô tìm kiếm => bỏ liên kết bệnh nhân cũ để tránh ghi đè danh tính khi nhập khách mới
+      if (this.selectedPatient() || this.form.patientId) {
+        this.selectedPatient.set(null);
+        this.form.patientId = undefined;
+      }
       return;
     }
     this.searchDebounceTimer = setTimeout(() => {
@@ -1307,6 +1314,8 @@ export class CheckInComponent implements OnInit, OnDestroy {
     this.searchKeyword = '';
     this.lookupResults.set([]);
     this.hasSearched.set(false);
+    this.selectedPatient.set(null);
+    this.form.patientId = undefined;
   }
 
   selectPatient(p: PatientLookup): void {

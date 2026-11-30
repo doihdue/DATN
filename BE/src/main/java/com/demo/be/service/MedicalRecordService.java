@@ -102,6 +102,24 @@ public class MedicalRecordService {
             throw new ResourceNotFoundException("Bệnh nhân", "id", request.getPatientId() != null ? request.getPatientId() : 0);
         }
 
+        // Chặn hoàn tất khám nếu bệnh án vẫn còn chỉ định xét nghiệm chưa có kết quả
+        MedicalRecord checkRecord = requestedRecord;
+        if (checkRecord == null && queueTicket != null) {
+            checkRecord = medicalRecordRepository.findByQueueTicketId(queueTicket.getId()).orElse(null);
+        }
+        if (queueTicket != null && checkRecord != null && checkRecord.getId() != null) {
+            List<LabOrder> pendingOrders = labOrderRepository.findByMedicalRecordId(checkRecord.getId()).stream()
+                    .filter(o -> "PENDING".equals(o.getStatus()) || "PROCESSING".equals(o.getStatus()))
+                    .collect(Collectors.toList());
+            if (!pendingOrders.isEmpty()) {
+                String names = pendingOrders.stream()
+                        .map(o -> o.getLabService() != null ? o.getLabService().getServiceName() : "Xét nghiệm")
+                        .collect(Collectors.joining(", "));
+                throw new BadRequestException("Còn " + pendingOrders.size() + " chỉ định chưa có kết quả: "
+                        + names + ". Hãy chờ kết quả hoặc huỷ chỉ định trước khi hoàn tất.");
+            }
+        }
+
         if (queueTicket != null) {
             // Hoàn thành lượt khám cho vé số (lưu 1 lần, kể cả khi vừa gắn bệnh nhân mới)
             queueTicket.setStatus("COMPLETED");
@@ -200,17 +218,12 @@ public class MedicalRecordService {
         // Không gán lại danh sách labOrders (orphanRemoval): hồ sơ đang được quản lý nên chỉ định tự nạp khi tạo response
         MedicalRecord saved = medicalRecordRepository.save(record);
 
-        log.info("-> Đã lưu thành công hồ sơ bệnh án ID: {} kèm đơn thuốc {}", 
-                saved.getId(), 
+        log.info("-> Đã lưu thành công hồ sơ bệnh án ID: {} kèm đơn thuốc {}",
+                saved.getId(),
                 saved.getPrescription() != null ? "có " + saved.getPrescription().getItems().size() + " loại thuốc" : "không kê đơn");
 
-        // Tự động sinh PDF đơn thuốc và bắn sự kiện gửi email cho bệnh nhân
-        try {
-            byte[] pdfBytes = pdfExportService.exportMedicalRecordPdf(saved.getId());
-            eventPublisher.publishEvent(new MedicalRecordCompletedEvent(saved, pdfBytes));
-        } catch (Exception e) {
-            log.warn("Không thể sinh PDF hoặc gửi mail đơn thuốc cho bệnh án ID {}: {}", saved.getId(), e.getMessage());
-        }
+        // Bắn sự kiện gửi mail (PDF sẽ được sinh sau khi transaction commit để tránh lỗi PDF làm rollback bệnh án)
+        eventPublisher.publishEvent(new MedicalRecordCompletedEvent(saved, null));
 
         return MedicalRecordResponse.fromEntity(saved);
     }

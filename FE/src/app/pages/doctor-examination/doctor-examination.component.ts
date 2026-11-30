@@ -316,11 +316,63 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
     }
   }
 
+  resetExaminationForm(): void {
+    this.existingRecordId.set(null);
+    this.patientHistory.set(null);
+    this.bloodPressure = '';
+    this.heartRate = null;
+    this.temperature = null;
+    this.weight = null;
+    this.height = null;
+    this.vitalSignsNotes = '';
+    this.symptoms = '';
+    this.preliminaryDiagnosis = '';
+    this.finalDiagnosis = '';
+    this.icd10Code = '';
+    this.notes = '';
+    this.hasRevisit = false;
+    this.revisitDate = '';
+    this.revisitNotes = '';
+    this.hasPrescription = true;
+    this.prescriptionAdvice = 'Uống thuốc đúng theo hướng dẫn, uống đủ liều và tái khám đúng hẹn.';
+    this.prescribedItems = [];
+    this.labOrders.set([]);
+    this.selectedLabServices.set([]);
+    this.validationErrors = {};
+  }
+
+  hasUnsavedFormInput(): boolean {
+    return !!(
+      this.symptoms.trim() ||
+      this.preliminaryDiagnosis.trim() ||
+      this.finalDiagnosis.trim() ||
+      this.icd10Code.trim() ||
+      this.notes.trim() ||
+      this.bloodPressure.trim() ||
+      this.heartRate !== null ||
+      this.temperature !== null ||
+      this.weight !== null ||
+      this.height !== null ||
+      this.vitalSignsNotes.trim() ||
+      this.prescribedItems.length > 0 ||
+      this.selectedLabServices().length > 0 ||
+      this.hasRevisit
+    );
+  }
+
   selectTicketToExamine(ticket: QueueTicket): void {
     if (ticket.status === 'WAITING') {
       this.showAlert(`Bệnh nhân #${ticket.ticketNumber} chưa được gọi. Hãy gọi số ở màn Gọi khám bệnh để giữ đúng thứ tự hàng đợi.`, 'danger');
       return;
     }
+    const prev = this.currentTicket();
+    if (prev && prev.id !== ticket.id && this.hasUnsavedFormInput()) {
+      const confirmed = confirm(`Bạn đang nhập dở cho ${prev.patientName}. Bỏ phần đang nhập và chuyển?`);
+      if (!confirmed) {
+        return;
+      }
+    }
+    this.resetExaminationForm();
     this.currentTicket.set(ticket);
     this.ticketId.set(ticket.id);
     try {
@@ -328,8 +380,6 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
     } catch {}
     if (ticket.patientId) {
       this.loadPatientHistory(ticket.patientId);
-    } else {
-      this.patientHistory.set(null);
     }
     this.loadExistingRecord(ticket.id);
     this.showQueueDrawer.set(false);
@@ -384,12 +434,20 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
     this.loadingHistory.set(true);
     this.medicalService.getPatientMedicalHistory(patientId).subscribe({
       next: res => {
+        // Bỏ qua phản hồi đến muộn nếu bác sĩ đã chuyển sang bệnh nhân khác
+        if (this.currentTicket()?.patientId !== patientId) {
+          return;
+        }
         if (res.data) {
           this.patientHistory.set(res.data);
         }
         this.loadingHistory.set(false);
       },
-      error: () => this.loadingHistory.set(false)
+      error: () => {
+        if (this.currentTicket()?.patientId === patientId) {
+          this.loadingHistory.set(false);
+        }
+      }
     });
   }
 
@@ -865,6 +923,10 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
   loadExistingRecord(ticketId: number): void {
     this.medicalService.getMedicalRecordByTicketId(ticketId).subscribe({
       next: res => {
+        // Bỏ qua phản hồi đến muộn nếu bác sĩ đã chuyển sang bệnh nhân khác
+        if (this.currentTicket()?.id !== ticketId) {
+          return;
+        }
         if (res.data) {
           const record = res.data;
           this.existingRecordId.set(record.id);
@@ -888,6 +950,9 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
         }
       },
       error: () => {
+        if (this.currentTicket()?.id !== ticketId) {
+          return;
+        }
         this.existingRecordId.set(null);
         this.labOrders.set([]);
       }

@@ -5,10 +5,12 @@ import com.demo.be.email.event.AppointmentCancelledEvent;
 import com.demo.be.email.event.MedicalRecordCompletedEvent;
 import com.demo.be.email.service.EmailService;
 import com.demo.be.model.*;
-import lombok.RequiredArgsConstructor;
+import com.demo.be.service.PdfExportService;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.event.EventListener;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -17,16 +19,26 @@ import java.util.List;
 import java.util.Map;
 
 @Component
-@RequiredArgsConstructor
 @Slf4j
 public class EmailEventListener {
 
     private final EmailService emailService;
+    private final PdfExportService pdfExportService;
+
+    @Autowired
+    public EmailEventListener(EmailService emailService, PdfExportService pdfExportService) {
+        this.emailService = emailService;
+        this.pdfExportService = pdfExportService;
+    }
+
+    public EmailEventListener(EmailService emailService) {
+        this(emailService, null);
+    }
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
 
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleAppointmentBooked(AppointmentBookedEvent event) {
         Appointment appointment = event.getAppointment();
         if (appointment == null) return;
@@ -58,7 +70,7 @@ public class EmailEventListener {
         emailService.sendHtmlMail(toEmail, subject, "appointment-confirmation", vars);
     }
 
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleAppointmentCancelled(AppointmentCancelledEvent event) {
         Appointment appointment = event.getAppointment();
         if (appointment == null) return;
@@ -81,7 +93,7 @@ public class EmailEventListener {
         emailService.sendHtmlMail(toEmail, subject, "appointment-cancelled", vars);
     }
 
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void handleMedicalRecordCompleted(MedicalRecordCompletedEvent event) {
         MedicalRecord record = event.getMedicalRecord();
         if (record == null) return;
@@ -126,7 +138,17 @@ public class EmailEventListener {
         String subject = "[SmartClinic] Kết quả khám bệnh & Đơn thuốc điện tử - Bệnh nhân " + (patient != null ? patient.getFullName() : "");
         String filename = "Don-thuoc-SmartClinic-" + record.getId() + ".pdf";
 
-        emailService.sendMailWithPdfAttachment(toEmail, subject, "medical-record-completed", vars, filename, event.getPdfBytes());
+        // Sinh PDF sau khi transaction lưu bệnh án đã commit để lỗi Jasper không gây rollback bệnh án
+        byte[] pdfBytes = event.getPdfBytes();
+        if (pdfBytes == null && pdfExportService != null && record.getId() != null) {
+            try {
+                pdfBytes = pdfExportService.exportMedicalRecordPdf(record.getId());
+            } catch (Exception e) {
+                log.warn("Không thể sinh PDF đính kèm email cho bệnh án ID {}: {}", record.getId(), e.getMessage());
+            }
+        }
+
+        emailService.sendMailWithPdfAttachment(toEmail, subject, "medical-record-completed", vars, filename, pdfBytes);
     }
 
     private String extractPatientEmail(Patient patient) {
