@@ -57,6 +57,18 @@ public class AccessGuard {
                 .map(Doctor.class::cast);
     }
 
+    // Hồ sơ bệnh nhân gắn với tài khoản đang đăng nhập (nếu có)
+    public Optional<Patient> currentPatient() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || "anonymousUser".equals(auth.getName())) {
+            return Optional.empty();
+        }
+        return userRepository.findByUsername(auth.getName())
+                .map(User::getPerson)
+                .filter(Patient.class::isInstance)
+                .map(Patient.class::cast);
+    }
+
     public void assertCanViewPatientData(Patient patient) {
         if (!isPatientOnly()) {
             return;

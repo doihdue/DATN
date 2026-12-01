@@ -220,6 +220,175 @@ class QueueServiceCheckInTest {
     }
 
     @Test
+    void selfCheckIn_existingActiveTicket_doesNotRevealTicketNumberOrRoom() {
+        stubRoomWithCurrentShift();
+        when(patientRepository.findByPhoneNumber("0901234567")).thenReturn(List.of(patient));
+        QueueTicket existing = QueueTicket.builder().id(1L).ticketNumber("P101-002")
+                .examinationRoom(room).status("WAITING").build();
+        when(queueTicketRepository.findPatientActiveTickets(any(), eq(10L), any()))
+                .thenReturn(List.of(existing));
+
+        assertThatThrownBy(() -> service.selfCheckIn(request("Nguyễn Văn Nam")))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("đã có số thứ tự còn hiệu lực")
+                .hasMessageNotContaining("P101-002")
+                .hasMessageNotContaining("P.101");
+        verify(queueTicketRepository, never()).save(any());
+    }
+
+    @Test
+    void selfCheckIn_newPatientClaimingOldAge_getsNoAgePriority_andDobIsNotStoredInProfile() {
+        LocalTime now = LocalTime.now();
+        assumeTrue(now.getHour() >= 1 && now.isBefore(LocalTime.of(22, 25)));
+        stubRoomWithCurrentShift();
+        when(patientRepository.findByPhoneNumber("0901234567")).thenReturn(List.of());
+        when(patientRepository.save(any(Patient.class))).thenAnswer(inv -> {
+            Patient p = inv.getArgument(0);
+            p.setId(11L);
+            return p;
+        });
+        QueueTicket[] saved = stubSaveAndLookupTicket();
+
+        CheckInRequest req = request("Trần Văn Lão");
+        req.setPatientDob(LocalDate.of(1940, 1, 1));
+
+        service.selfCheckIn(req);
+
+        assertThat(saved[0].getPriorityScore()).isZero();
+        assertThat(saved[0].getPatientDob()).isEqualTo(LocalDate.of(1940, 1, 1)); // vẫn ghi trên vé để lễ tân đối chiếu
+        ArgumentCaptor<Patient> created = ArgumentCaptor.forClass(Patient.class);
+        verify(patientRepository).save(created.capture());
+        assertThat(created.getValue().getDateOfBirth()).isNull();
+    }
+
+    @Test
+    void selfCheckIn_existingPatientWithElderlyDobInProfile_keepsAgePriority_evenIfFormSaysOtherwise() {
+        LocalTime now = LocalTime.now();
+        assumeTrue(now.getHour() >= 1 && now.isBefore(LocalTime.of(22, 25)));
+        stubRoomWithCurrentShift();
+        patient.setDateOfBirth(LocalDate.of(1940, 5, 5));
+        when(patientRepository.findByPhoneNumber("0901234567")).thenReturn(List.of(patient));
+        QueueTicket[] saved = stubSaveAndLookupTicket();
+
+        CheckInRequest req = request("Nguyễn Văn Nam");
+        req.setPatientDob(LocalDate.of(1995, 1, 1));
+
+        service.selfCheckIn(req);
+
+        assertThat(saved[0].getPriorityScore()).isEqualTo(30);
+        assertThat(saved[0].getPatientDob()).isEqualTo(LocalDate.of(1940, 5, 5));
+    }
+
+    @Test
+    void selfCheckIn_rejectsNonExamRoom() {
+        ExaminationRoom lab = ExaminationRoom.builder().id(8L).roomNumber("XN.01").roomType("XET_NGHIEM").build();
+        when(examinationRoomRepository.findByIdForUpdate(8L)).thenReturn(Optional.of(lab));
+
+        CheckInRequest req = request("Nguyễn Văn Nam");
+        req.setExaminationRoomId(8L);
+
+        assertThatThrownBy(() -> service.selfCheckIn(req))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("không nhận lấy số khám trực tuyến");
+        verify(queueTicketRepository, never()).save(any());
+    }
+
+    @Test
+    void selfCheckIn_rejectsInvalidPhone() {
+        CheckInRequest req = request("Nguyễn Văn Nam");
+        req.setPatientPhone("12345");
+
+        assertThatThrownBy(() -> service.selfCheckIn(req))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Số điện thoại không hợp lệ");
+        verifyNoInteractions(examinationRoomRepository);
+    }
+
+    @Test
+    void normalizeSelfCheckInPhone_acceptsCommonVietnameseFormats() {
+        assertThat(QueueService.normalizeSelfCheckInPhone("+84 901 234 567")).isEqualTo("0901234567");
+        assertThat(QueueService.normalizeSelfCheckInPhone("0901.234.567")).isEqualTo("0901234567");
+        assertThat(QueueService.normalizeSelfCheckInPhone("84901234567")).isEqualTo("0901234567");
+        assertThat(QueueService.normalizeSelfCheckInPhone("02438123456")).isEqualTo("02438123456");
+    }
+
+    @Test
+    void selfCheckIn_rejectsWhenPhoneReachedDailyLimit() {
+        when(examinationRoomRepository.findByIdForUpdate(room.getId())).thenReturn(Optional.of(room));
+        when(queueTicketRepository.countByTicketDateAndPatientPhone(any(), eq("0901234567")))
+                .thenReturn((long) QueueService.MAX_SELF_CHECK_INS_PER_PHONE_PER_DAY);
+
+        assertThatThrownBy(() -> service.selfCheckIn(request("Nguyễn Bé Bi")))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("liên hệ quầy tiếp đón");
+        verify(queueTicketRepository, never()).save(any());
+        verify(patientRepository, never()).save(any());
+    }
+
+    @Test
+    void selfCheckIn_forSelf_usesAccountPatient_evenWhenTypedNameDiffers() {
+        LocalTime now = LocalTime.now();
+        assumeTrue(now.getHour() >= 1 && now.isBefore(LocalTime.of(22, 25)));
+        stubRoomWithCurrentShift();
+        Patient account = Patient.builder().id(20L).fullName("Nguyễn Thị Hoa").gender("Nữ")
+                .dateOfBirth(LocalDate.of(1950, 2, 2)).emergencyContactPhone("0988 777 666").build();
+        when(accessGuard.currentPatient()).thenReturn(Optional.of(account));
+        QueueTicket[] saved = stubSaveAndLookupTicket();
+
+        CheckInRequest req = request("Nguyen Thi Hoa"); // gõ thiếu dấu
+        req.setForSelf(true);
+        req.setPatientDob(LocalDate.of(2000, 1, 1));
+
+        service.selfCheckIn(req);
+
+        QueueTicket ticket = saved[0];
+        assertThat(ticket.getPatient()).isSameAs(account);
+        assertThat(ticket.getPatientName()).isEqualTo("Nguyễn Thị Hoa");
+        assertThat(ticket.getPatientPhone()).isEqualTo("0988777666");
+        assertThat(ticket.getPatientGender()).isEqualTo("Nữ");
+        assertThat(ticket.getPatientDob()).isEqualTo(LocalDate.of(1950, 2, 2));
+        assertThat(ticket.getPriorityScore()).isEqualTo(30); // tuổi theo hồ sơ tài khoản
+        verify(patientRepository, never()).findByPhoneNumber(any());
+        verify(patientRepository, never()).save(any());
+    }
+
+    @Test
+    void selfCheckIn_forSelf_withoutPatientAccount_isRejected() {
+        when(accessGuard.currentPatient()).thenReturn(Optional.empty());
+        CheckInRequest req = request("Nguyễn Văn Nam");
+        req.setForSelf(true);
+
+        assertThatThrownBy(() -> service.selfCheckIn(req))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("đăng nhập");
+        verify(queueTicketRepository, never()).save(any());
+    }
+
+    @Test
+    void staffCheckIn_isNotLimitedByOnlineRules() {
+        // Quầy tiếp đón vẫn nhận SĐT tự do và vẫn thấy số vé cũ trong thông báo trùng số (đã có test riêng)
+        LocalTime now = LocalTime.now();
+        assumeTrue(now.getHour() >= 1 && now.isBefore(LocalTime.of(22, 25)));
+        stubRoomWithCurrentShift();
+        when(patientRepository.findByPhoneNumber("113")).thenReturn(List.of());
+        when(patientRepository.save(any(Patient.class))).thenAnswer(inv -> {
+            Patient p = inv.getArgument(0);
+            p.setId(12L);
+            return p;
+        });
+        stubSaveTicket();
+
+        CheckInRequest req = request("Khách Vãng Lai");
+        req.setPatientPhone("113");
+        req.setPatientDob(LocalDate.of(1940, 1, 1));
+
+        QueueTicketResponse res = service.checkIn(req);
+
+        assertThat(res.getPriorityScore()).isEqualTo(30);
+        verify(queueTicketRepository, never()).countByTicketDateAndPatientPhone(any(), any());
+    }
+
+    @Test
     void staffCheckIn_appointmentOfAnotherPatient_isRejected() {
         LocalTime now = LocalTime.now();
         assumeTrue(now.getHour() >= 1 && now.isBefore(LocalTime.of(22, 25))); // ca giả lập kéo dài tới now + 90 phút

@@ -39,6 +39,8 @@ export interface CheckInRequest {
   doctorId?: number;
   appointmentId?: number;
   isEmergency?: boolean;
+  // Lấy số online cho chính chủ tài khoản bệnh nhân đang đăng nhập
+  forSelf?: boolean;
   notes?: string;
 }
 

@@ -2,7 +2,9 @@ package com.demo.be.controller;
 
 import com.demo.be.dto.request.CheckInRequest;
 import com.demo.be.dto.response.*;
+import com.demo.be.security.SelfCheckInRateLimiter;
 import com.demo.be.service.QueueService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -18,6 +20,7 @@ import java.util.List;
 public class QueueController {
 
     private final QueueService queueService;
+    private final SelfCheckInRateLimiter selfCheckInRateLimiter;
 
     // 1. Check-in tiếp đón & sinh số thứ tự
     @PostMapping("/check-in")
@@ -30,7 +33,10 @@ public class QueueController {
 
     // 1b. Bệnh nhân tự lấy số online (công khai): server bỏ qua cờ cấp cứu, lịch hẹn, mã bệnh nhân, bác sĩ
     @PostMapping("/self-check-in")
-    public ResponseEntity<ApiResponse<MyTicketStatusResponse>> selfCheckIn(@Valid @RequestBody CheckInRequest request) {
+    public ResponseEntity<ApiResponse<MyTicketStatusResponse>> selfCheckIn(@Valid @RequestBody CheckInRequest request,
+                                                                           HttpServletRequest httpRequest) {
+        // Dùng địa chỉ kết nối thật, không tin header X-Forwarded-For vì client tự đặt được
+        selfCheckInRateLimiter.check(httpRequest.getRemoteAddr());
         MyTicketStatusResponse ticket = queueService.selfCheckIn(request);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success(ticket, "Đã cấp số thứ tự khám bệnh thành công: " + ticket.getTicketNumber()));
