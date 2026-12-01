@@ -384,39 +384,93 @@ import { toIsoDate } from '../../utils/date.utils';
           <p class="card-subtitle">Điền thông tin bên dưới để được hệ thống xếp hàng tự động trước khi tới phòng khám</p>
 
           <div class="form-body">
+            @if (isPatientAccount) {
+              <div class="form-group">
+                <label class="form-label">Lấy số cho</label>
+                <div class="who-toggle" role="radiogroup">
+                  <button type="button" class="who-option" [class.active]="forSelf()" (click)="setForSelf(true)">
+                    <i class="bi bi-person-fill"></i> Bản thân tôi
+                  </button>
+                  <button type="button" class="who-option" [class.active]="!forSelf()" (click)="setForSelf(false)">
+                    <i class="bi bi-people-fill"></i> Người thân
+                  </button>
+                </div>
+                @if (forSelf()) {
+                  <small class="field-hint">Số khám được gắn vào hồ sơ tài khoản của bạn. Họ tên, ngày sinh, giới tính lấy theo hồ sơ.</small>
+                }
+              </div>
+            }
+
             <div class="form-group">
               <label class="form-label required">Họ và tên người khám</label>
-              <input type="text" [(ngModel)]="checkInForm.patientName" placeholder="Nguyễn Văn A" class="form-control" />
+              <input type="text" [(ngModel)]="checkInForm.patientName" placeholder="Nguyễn Văn A" class="form-control"
+                     maxlength="100" [readonly]="forSelf()" />
             </div>
 
             <div class="form-row">
               <div class="form-group flex-1">
                 <label class="form-label required">Số điện thoại</label>
-                <input type="tel" [(ngModel)]="checkInForm.patientPhone" placeholder="0912345678" class="form-control" />
+                <input type="tel" [(ngModel)]="checkInForm.patientPhone" placeholder="0912345678" class="form-control"
+                       maxlength="20" [readonly]="forSelf() && hasAccountPhone" />
               </div>
-              <div class="form-group flex-1">
-                <label class="form-label">Ngày sinh (ngày/tháng/năm)</label>
-                <input type="date" [(ngModel)]="checkInForm.patientDob" [max]="todayString" class="form-control" />
-              </div>
+              @if (!forSelf()) {
+                <div class="form-group flex-1">
+                  <label class="form-label">Ngày sinh (ngày/tháng/năm)</label>
+                  <input type="date" [(ngModel)]="checkInForm.patientDob" [max]="todayString" class="form-control" />
+                </div>
+              }
             </div>
+
+            @if (!forSelf()) {
+              <div class="form-group">
+                <label class="form-label">Giới tính</label>
+                <select [(ngModel)]="checkInForm.patientGender" class="form-control">
+                  <option [ngValue]="undefined">-- Chọn giới tính --</option>
+                  <option value="Nam">Nam</option>
+                  <option value="Nữ">Nữ</option>
+                  <option value="Khác">Khác</option>
+                </select>
+              </div>
+            }
 
             <div class="form-group">
               <label class="form-label required">Chọn Phòng khám / Chuyên khoa</label>
-              <select [(ngModel)]="checkInForm.examinationRoomId" class="form-control">
-                @for (room of rooms(); track room.id) {
-                  <option [ngValue]="room.id">{{ room.roomNumber }} - {{ room.roomName }} (Tầng {{ room.floor }})</option>
+              @if (loadingRooms()) {
+                <div class="form-control field-placeholder"><span class="spinner-sm"></span> Đang tải danh sách phòng...</div>
+              } @else if (roomsLoadError()) {
+                <div class="alert alert-danger room-alert">
+                  <i class="bi bi-exclamation-circle-fill"></i>
+                  <span>Không tải được danh sách phòng khám.</span>
+                  <button type="button" class="btn-link" (click)="loadRooms()">Thử lại</button>
+                </div>
+              } @else if (rooms().length === 0) {
+                <div class="alert alert-danger room-alert">
+                  <i class="bi bi-exclamation-circle-fill"></i>
+                  <span>Hiện không có phòng khám nào. Vui lòng liên hệ quầy tiếp đón.</span>
+                </div>
+              } @else {
+                <select [(ngModel)]="checkInForm.examinationRoomId" class="form-control">
+                  <option [ngValue]="null" disabled>-- Chọn phòng khám --</option>
+                  @for (room of rooms(); track room.id) {
+                    <option [ngValue]="room.id" [disabled]="!isRoomOnDuty(room.id)">
+                      {{ room.roomNumber }} - {{ room.roomName }} (Tầng {{ room.floor }}){{ roomDutyLabel(room.id) }}
+                    </option>
+                  }
+                </select>
+                @if (!hasAnyRoomOnDuty()) {
+                  <small class="field-hint field-hint-warn">Hôm nay không còn phòng nào có ca trực. Vui lòng quay lại vào ngày khác.</small>
                 }
-              </select>
+              }
             </div>
 
             <div class="form-group">
               <label class="form-label">Mô tả triệu chứng sơ bộ</label>
-              <textarea [(ngModel)]="checkInForm.notes" rows="2" placeholder="Ví dụ: Đau đầu, chóng mặt, cần tư vấn..." class="form-control"></textarea>
+              <textarea [(ngModel)]="checkInForm.notes" rows="2" maxlength="500" placeholder="Ví dụ: Đau đầu, chóng mặt, cần tư vấn..." class="form-control"></textarea>
             </div>
 
             <button
               class="btn btn-primary btn-block btn-lg"
-              [disabled]="submittingCheckIn() || !checkInForm.patientName.trim() || !checkInForm.patientPhone.trim()"
+              [disabled]="!canSubmitCheckIn()"
               (click)="submitOnlineCheckIn()"
             >
               @if (submittingCheckIn()) {
@@ -1250,6 +1304,18 @@ import { toIsoDate } from '../../utils/date.utils';
     .form-label.required::after { content: ' *'; color: var(--rose-600); }
     .form-control { padding: 0.75rem 0.95rem; font-size: 0.95rem; border: 1px solid var(--border-color); border-radius: var(--radius-md); }
     .btn-block { width: 100%; margin-top: 0.5rem; }
+    .form-control[readonly] { background: #f8fafc; color: var(--text-muted); }
+    .field-placeholder { display: flex; align-items: center; gap: 0.5rem; color: var(--text-muted); }
+    .field-hint { margin-top: 0.4rem; font-size: 0.8rem; color: var(--text-muted); }
+    .field-hint-warn { color: #b45309; }
+    .room-alert { margin-bottom: 0; }
+    .btn-link { margin-left: auto; background: none; border: none; color: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+    .who-toggle { display: flex; gap: 0.5rem; }
+    .who-option {
+      flex: 1; padding: 0.65rem 0.75rem; border: 1px solid var(--border-color); border-radius: var(--radius-md);
+      background: #ffffff; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 0.4rem;
+    }
+    .who-option.active { border-color: var(--primary-600, #2563eb); background: var(--primary-50, #eff6ff); color: var(--primary-700, #1d4ed8); }
 
     .alert { padding: 0.85rem 1.25rem; border-radius: var(--radius-md); display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1.5rem; }
     .alert-danger { background: #fff1f2; color: #9f1239; border: 1px solid #fecdd3; }
@@ -1365,39 +1431,41 @@ export class QueueTrackingComponent implements OnInit {
   readonly ticketResult = signal<MyTicketStatus | null>(null);
   readonly errorMessage = signal<string | null>(null);
   readonly rooms = signal<ExaminationRoom[]>([]);
+  readonly loadingRooms = signal(false);
+  readonly roomsLoadError = signal(false);
+  // Phòng còn ca trực hôm nay (null = chưa biết, khi đó không khoá phòng nào; server vẫn kiểm tra lại)
+  readonly onDutyRoomIds = signal<Set<number> | null>(null);
+  // Bệnh nhân đăng nhập lấy số cho chính mình (gắn vào hồ sơ tài khoản)
+  readonly forSelf = signal(false);
+  isPatientAccount = false;
+  hasAccountPhone = false;
 
   readonly todayString = toIsoDate(new Date());
 
-  checkInForm: CheckInRequest = {
+  checkInForm: Omit<CheckInRequest, 'examinationRoomId'> & { examinationRoomId: number | null } = {
     patientName: '',
     patientPhone: '',
     patientDob: '',
-    patientYearOfBirth: undefined,
-    examinationRoomId: 1,
+    patientGender: undefined,
+    examinationRoomId: null,
     notes: ''
   };
+
+  // Thông tin người thân đang gõ dở, giữ lại khi chuyển qua lại giữa "Bản thân" và "Người thân"
+  private relativeDraft = { patientName: '', patientPhone: '' };
 
   ngOnInit(): void {
     // Guard patientOrGuestGuard đã xử lý redirect nếu là nhân viên y tế
     // Chỉ cần xử lý logic cho PATIENT hoặc khách vãng lai
 
-    // Tự động điền thông tin nếu là BỆNH NHÂN đã đăng nhập
+    // BỆNH NHÂN đã đăng nhập: mặc định lấy số cho chính mình theo hồ sơ tài khoản
     if (this.authService.isAuthenticated() && this.authService.hasRole('PATIENT')) {
-      const user = this.authService.currentUser();
-      if (user) {
-        if (user.fullName) this.checkInForm.patientName = user.fullName;
-        if (user.phoneNumber) this.checkInForm.patientPhone = user.phoneNumber;
-      }
+      this.isPatientAccount = true;
+      this.hasAccountPhone = !!this.authService.currentUser()?.phoneNumber?.trim();
+      this.setForSelf(true);
     }
 
-    this.scheduleService.getAllRooms().subscribe({
-      next: res => {
-        if (res.success && res.data && res.data.length > 0) {
-          this.rooms.set(res.data);
-          this.checkInForm.examinationRoomId = res.data[0].id;
-        }
-      }
-    });
+    this.loadRooms();
 
     // Xác định chế độ theo route hiện tại
     const isMyTickets = this.router.url.includes('/my-tickets');
@@ -1518,16 +1586,112 @@ export class QueueTrackingComponent implements OnInit {
     });
   }
 
-  submitOnlineCheckIn(): void {
-    if (!this.checkInForm.patientName.trim() || !this.checkInForm.patientPhone.trim()) return;
+  setForSelf(value: boolean): void {
+    if (value === this.forSelf()) return;
+    if (value) {
+      this.relativeDraft = {
+        patientName: this.checkInForm.patientName,
+        patientPhone: this.checkInForm.patientPhone
+      };
+      const user = this.authService.currentUser();
+      this.checkInForm.patientName = user?.fullName ?? '';
+      this.checkInForm.patientPhone = user?.phoneNumber ?? this.checkInForm.patientPhone;
+    } else {
+      this.checkInForm.patientName = this.relativeDraft.patientName;
+      // Người thân thường dùng chung SĐT của chủ tài khoản: giữ sẵn SĐT nếu chưa nhập
+      this.checkInForm.patientPhone = this.relativeDraft.patientPhone || this.checkInForm.patientPhone;
+    }
+    this.forSelf.set(value);
+  }
 
-    if (this.checkInForm.patientDob) {
-      const dobDate = new Date(this.checkInForm.patientDob);
-      this.checkInForm.patientYearOfBirth = dobDate.getFullYear();
+  loadRooms(): void {
+    this.loadingRooms.set(true);
+    this.roomsLoadError.set(false);
+    this.scheduleService.getAllRooms().subscribe({
+      next: res => {
+        this.rooms.set(res.success && res.data ? res.data : []);
+        this.loadingRooms.set(false);
+        this.loadTodayOnDutyRooms();
+      },
+      error: () => {
+        this.rooms.set([]);
+        this.roomsLoadError.set(true);
+        this.loadingRooms.set(false);
+      }
+    });
+  }
+
+  // Ca trực hôm nay còn hiệu lực (giống điều kiện của server: chưa huỷ và chưa kết thúc)
+  private loadTodayOnDutyRooms(): void {
+    const today = toIsoDate(new Date());
+    this.scheduleService.getSchedules({ startDate: today, endDate: today }).subscribe({
+      next: res => {
+        if (!res.success || !res.data) return;
+        const nowTime = new Date().toTimeString().slice(0, 8);
+        const ids = new Set(res.data
+          .filter(s => s.status !== 'CANCELLED')
+          .filter(s => !s.endTime || s.endTime > nowTime)
+          .map(s => s.examinationRoomId));
+        this.onDutyRoomIds.set(ids);
+        this.pickDefaultRoom();
+      },
+      error: () => this.pickDefaultRoom()
+    });
+  }
+
+  private pickDefaultRoom(): void {
+    const current = this.checkInForm.examinationRoomId;
+    if (current != null && this.isRoomOnDuty(current)) return;
+    this.checkInForm.examinationRoomId = this.rooms().find(r => this.isRoomOnDuty(r.id))?.id ?? null;
+  }
+
+  isRoomOnDuty(roomId: number): boolean {
+    const ids = this.onDutyRoomIds();
+    return ids === null || ids.has(roomId);
+  }
+
+  roomDutyLabel(roomId: number): string {
+    return this.isRoomOnDuty(roomId) ? '' : ' — không có ca trực hôm nay';
+  }
+
+  hasAnyRoomOnDuty(): boolean {
+    return this.rooms().some(r => this.isRoomOnDuty(r.id));
+  }
+
+  canSubmitCheckIn(): boolean {
+    const roomId = this.checkInForm.examinationRoomId;
+    return !this.submittingCheckIn()
+      && !!this.checkInForm.patientName.trim()
+      && !!this.checkInForm.patientPhone.trim()
+      && roomId != null
+      && this.isRoomOnDuty(roomId);
+  }
+
+  submitOnlineCheckIn(): void {
+    if (!this.canSubmitCheckIn()) return;
+
+    const form = this.checkInForm;
+    const forSelf = this.forSelf();
+    // Dựng payload mới mỗi lần gửi: không mang theo năm sinh cũ khi người dùng đã xoá ngày sinh
+    const payload: CheckInRequest = {
+      patientName: form.patientName.trim(),
+      patientPhone: form.patientPhone.trim(),
+      examinationRoomId: form.examinationRoomId!,
+      notes: form.notes?.trim() || undefined,
+      forSelf
+    };
+    if (!forSelf) {
+      if (form.patientDob) {
+        payload.patientDob = form.patientDob;
+        payload.patientYearOfBirth = Number(form.patientDob.slice(0, 4));
+      }
+      if (form.patientGender) {
+        payload.patientGender = form.patientGender;
+      }
     }
 
     this.submittingCheckIn.set(true);
-    this.queueService.selfCheckIn(this.checkInForm).subscribe({
+    this.queueService.selfCheckIn(payload).subscribe({
       next: res => {
         if (res.success && res.data) {
           const ticketNum = res.data.ticketNumber;

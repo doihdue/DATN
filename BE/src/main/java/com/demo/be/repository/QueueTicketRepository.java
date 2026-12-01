@@ -98,4 +98,7 @@ public interface QueueTicketRepository extends JpaRepository<QueueTicket, Long> 
     List<QueueTicket> findTodayTicketsByUsername(@Param("today") LocalDate today, @Param("username") String username);
 
     boolean existsByPatientId(Long patientId);
+
+    // Số vé đã cấp trong ngày cho một SĐT (mọi trạng thái, kể cả đã huỷ) để chặn lấy số online hàng loạt
+    long countByTicketDateAndPatientPhone(LocalDate ticketDate, String patientPhone);
 }

@@ -39,6 +39,11 @@ public class QueueService {
     private static final Set<String> ACTIVE_TICKET_STATUSES = Set.of(
             "WAITING", "CALLED", "IN_PROGRESS", "SKIPPED", "WAITING_FOR_RESULTS", "RESULTS_READY");
 
+    private static final String EXAM_ROOM_TYPE = "KHAM";
+    static final int MAX_SELF_CHECK_INS_PER_PHONE_PER_DAY = 3;
+    // SĐT Việt Nam: 0 + 9-10 chữ số (di động 10 số, cố định 11 số)
+    private static final java.util.regex.Pattern VN_PHONE = java.util.regex.Pattern.compile("^0\\d{9,10}$");
+
     private final QueueTicketRepository queueTicketRepository;
     private final ExaminationRoomRepository examinationRoomRepository;
     private final DoctorRepository doctorRepository;
@@ -71,9 +76,40 @@ public class QueueService {
         LocalDate today = LocalDate.now();
         LocalTime now = LocalTime.now();
 
+        // Bệnh nhân đăng nhập lấy số cho chính mình: gắn vé vào hồ sơ của tài khoản thay vì dò theo tên + SĐT,
+        // tránh sinh hồ sơ trùng khi tên gõ trên form lệch với hồ sơ (dấu, viết tắt...)
+        Patient accountPatient = null;
+        if (!staffDesk && Boolean.TRUE.equals(request.getForSelf())) {
+            accountPatient = accessGuard.currentPatient()
+                    .orElseThrow(() -> new BadRequestException(
+                            "Vui lòng đăng nhập bằng tài khoản bệnh nhân để lấy số cho chính mình"));
+            request.setPatientName(accountPatient.getFullName());
+            request.setPatientPhone(pickAccountPhone(accountPatient, request.getPatientPhone()));
+            request.setPatientDob(null);
+            request.setPatientYearOfBirth(null);
+            request.setPatientGender(accountPatient.getGender());
+        }
+
+        if (!staffDesk) {
+            request.setPatientPhone(normalizeSelfCheckInPhone(request.getPatientPhone()));
+        }
+
         // Khoá phòng trong suốt giao dịch: các lượt cấp số cho cùng phòng được xử lý tuần tự
         ExaminationRoom room = examinationRoomRepository.findByIdForUpdate(request.getExaminationRoomId())
                 .orElseThrow(() -> new ResourceNotFoundException("Phòng khám", "id", request.getExaminationRoomId()));
+
+        if (!staffDesk) {
+            // Lấy số online chỉ dành cho phòng khám bác sĩ, không cho xếp thẳng vào phòng xét nghiệm / CĐHA
+            if (room.getRoomType() != null && !EXAM_ROOM_TYPE.equals(room.getRoomType())) {
+                throw new BadRequestException("Phòng " + room.getRoomNumber() + " không nhận lấy số khám trực tuyến");
+            }
+            // Giới hạn số vé online mỗi SĐT/ngày (người nhà dùng chung SĐT vẫn lấy được vài số)
+            long issuedForPhone = queueTicketRepository.countByTicketDateAndPatientPhone(today, request.getPatientPhone());
+            if (issuedForPhone >= MAX_SELF_CHECK_INS_PER_PHONE_PER_DAY) {
+                throw new BadRequestException("Số điện thoại này đã lấy " + issuedForPhone
+                        + " số trong hôm nay. Vui lòng liên hệ quầy tiếp đón để được hỗ trợ.");
+            }
+        }
 
         WorkSchedule onDutySchedule = findOnDutySchedule(room.getId(), today, now)
                 .orElseThrow(() -> new BadRequestException("Phòng " + room.getRoomNumber()
@@ -99,7 +135,7 @@ public class QueueService {
         String requestedGender = (request.getPatientGender() != null && !request.getPatientGender().isBlank())
                 ? request.getPatientGender().trim() : "Chưa rõ";
 
-        Patient patient = null;
+        Patient patient = accountPatient;
         if (staffDesk && request.getPatientId() != null) {
             patient = patientRepository.findById(request.getPatientId()).orElse(null);
         }
@@ -114,16 +150,24 @@ public class QueueService {
                     .orElse(null);
         }
 
+        boolean existingPatient = patient != null;
         if (patient == null) {
-            // Tạo mới bệnh nhân với thông tin tiếp đón
+            // Tạo mới bệnh nhân với thông tin tiếp đón.
+            // Lấy số online: ngày sinh tự khai chỉ ghi trên vé, không lưu vào hồ sơ để lần sau không được tính ưu tiên tuổi
             patient = Patient.builder()
                     .fullName(request.getPatientName().trim())
                     .gender(requestedGender)
-                    .dateOfBirth(dob)
+                    .dateOfBirth(staffDesk ? dob : null)
                     .emergencyContactPhone(request.getPatientPhone().trim())
                     .bloodGroup(null)
                     .build();
             patient = patientRepository.save(patient);
+        }
+
+        // Lấy số online: hồ sơ có sẵn ngày sinh thì dùng hồ sơ, không dùng ngày sinh tự khai trên form
+        if (!staffDesk && existingPatient && patient.getDateOfBirth() != null) {
+            dob = patient.getDateOfBirth();
+            yearOfBirth = dob.getYear();
         }
 
         if (dob == null && patient.getDateOfBirth() != null) {
@@ -133,10 +177,19 @@ public class QueueService {
             }
         }
 
+        // Năm sinh dùng để cộng điểm ưu tiên tuổi: lấy số online chỉ tin ngày sinh trong hồ sơ có sẵn
+        Integer priorityYearOfBirth = staffDesk ? yearOfBirth
+                : (existingPatient && patient.getDateOfBirth() != null ? patient.getDateOfBirth().getYear() : null);
+
         // Mỗi bệnh nhân chỉ giữ 1 số còn hiệu lực trong ngày
         Optional<QueueTicket> activeTicket = queueTicketRepository.findPatientActiveTickets(
                 today, patient.getId(), ACTIVE_TICKET_STATUSES).stream().findFirst();
         if (activeTicket.isPresent()) {
+            if (!staffDesk) {
+                // Endpoint công khai: không tiết lộ số vé / phòng của người khác cho ai chỉ biết họ tên + SĐT
+                throw new BadRequestException("Người khám này đã có số thứ tự còn hiệu lực trong hôm nay. "
+                        + "Vui lòng tra cứu tại mục Phiếu khám của tôi hoặc liên hệ quầy tiếp đón.");
+            }
             QueueTicket existing = activeTicket.get();
             String existingRoom = existing.getExaminationRoom() != null ? existing.getExaminationRoom().getRoomNumber() : "?";
             throw new BadRequestException("Bệnh nhân " + patient.getFullName() + " đã có số " + existing.getTicketNumber()
@@ -160,8 +213,8 @@ public class QueueService {
         }
 
         int currentYear = today.getYear();
-        if (yearOfBirth != null) {
-            int age = currentYear - yearOfBirth;
+        if (priorityYearOfBirth != null) {
+            int age = currentYear - priorityYearOfBirth;
             if (age >= 70 || age <= 6) {
                 priorityScore += 30; // Ưu tiên người cao tuổi & trẻ nhỏ
             }
@@ -207,6 +260,33 @@ public class QueueService {
         broadcastQueueEvent("TICKET_CREATED", saved, "Đã cấp số thứ tự mới: " + ticketNumber);
 
         return saved;
+    }
+
+    // Chuẩn hoá SĐT lấy số online về dạng 0xxxxxxxxx (bỏ khoảng trắng, dấu chấm, gạch; +84 -> 0) rồi kiểm tra định dạng
+    static String normalizeSelfCheckInPhone(String rawPhone) {
+        String phone = rawPhone == null ? "" : rawPhone.replaceAll("[\\s.\\-()]", "");
+        if (phone.startsWith("+84")) {
+            phone = "0" + phone.substring(3);
+        } else if (phone.startsWith("84") && phone.length() >= 11) {
+            phone = "0" + phone.substring(2);
+        }
+        if (!VN_PHONE.matcher(phone).matches()) {
+            throw new BadRequestException("Số điện thoại không hợp lệ (VD: 0912345678)");
+        }
+        return phone;
+    }
+
+    // SĐT trên hồ sơ tài khoản nếu hợp lệ, không thì dùng SĐT bệnh nhân nhập trên form
+    private static String pickAccountPhone(Patient accountPatient, String formPhone) {
+        String profilePhone = accountPatient.getPhoneNumber();
+        if (profilePhone != null && !profilePhone.isBlank()) {
+            try {
+                return normalizeSelfCheckInPhone(profilePhone);
+            } catch (BadRequestException ignored) {
+                // SĐT hồ sơ sai định dạng: dùng SĐT trên form
+            }
+        }
+        return formPhone;
     }
 
     // Chỉ cộng điểm "đã đặt lịch" khi lịch hẹn có thật, đúng ngày, đúng bệnh nhân và chưa huỷ / chưa khám
