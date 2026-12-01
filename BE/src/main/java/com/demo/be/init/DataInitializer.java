@@ -735,6 +735,25 @@ public class DataInitializer implements CommandLineRunner {
             jdbcTemplate.execute("ALTER TABLE employees DROP COLUMN department");
             log.info("-> Đã chuyển {} kỹ thuật viên sang bảng lab_technicians và bỏ cột employees.department", moved);
         }
+        // Vá dữ liệu cũ: tài khoản có ROLE_LAB_TECH tạo trước khi tách bảng con mới chỉ nằm ở employees, chưa có dòng ở lab_technicians
+        int backfilled = jdbcTemplate.update(
+                "INSERT INTO lab_technicians (id, department) " +
+                "SELECT DISTINCT e.id, " +
+                "CASE WHEN u.username = 'ktv_minh' " +
+                "OR LOWER(ISNULL(e.position, N'')) LIKE N'%hình ảnh%' " +
+                "OR LOWER(ISNULL(e.position, N'')) LIKE N'%x-quang%' " +
+                "OR LOWER(ISNULL(e.position, N'')) LIKE N'%siêu âm%' " +
+                "THEN 'CHAN_DOAN_HINH_ANH' ELSE 'XET_NGHIEM' END " +
+                "FROM users u " +
+                "JOIN user_roles ur ON ur.user_id = u.id " +
+                "JOIN roles r ON r.id = ur.role_id " +
+                "JOIN employees e ON e.id = u.person_id " +
+                "WHERE r.name = 'ROLE_LAB_TECH' " +
+                "AND NOT EXISTS (SELECT 1 FROM doctors d WHERE d.id = e.id) " +
+                "AND NOT EXISTS (SELECT 1 FROM lab_technicians t WHERE t.id = e.id)");
+        if (backfilled > 0) {
+            log.info("-> Đã bổ sung {} kỹ thuật viên cũ vào bảng lab_technicians", backfilled);
+        }
         // Hibernate không tạo được khoá ngoại này khi bảng ca trực đã có dữ liệu trước lúc chuyển KTV
         jdbcTemplate.execute("IF OBJECT_ID('fk_staff_shift_technician', 'F') IS NULL " +
                 "ALTER TABLE staff_shifts ADD CONSTRAINT fk_staff_shift_technician " +
