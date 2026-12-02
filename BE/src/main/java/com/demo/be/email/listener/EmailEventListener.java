@@ -3,6 +3,7 @@ package com.demo.be.email.listener;
 import com.demo.be.email.event.AppointmentBookedEvent;
 import com.demo.be.email.event.AppointmentCancelledEvent;
 import com.demo.be.email.event.MedicalRecordCompletedEvent;
+import com.demo.be.email.event.QueueTurnApproachingEvent;
 import com.demo.be.email.service.EmailService;
 import com.demo.be.model.*;
 import com.demo.be.service.PdfExportService;
@@ -149,6 +150,25 @@ public class EmailEventListener {
         }
 
         emailService.sendMailWithPdfAttachment(toEmail, subject, "medical-record-completed", vars, filename, pdfBytes);
+    }
+
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void handleQueueTurnApproaching(QueueTurnApproachingEvent event) {
+        if (event == null || event.getToEmail() == null) return;
+
+        Map<String, Object> vars = new HashMap<>();
+        vars.put("patientName", event.getPatientName() != null ? event.getPatientName() : "Quý khách");
+        vars.put("ticketNumber", event.getTicketNumber());
+        vars.put("aheadCount", event.getAheadCount());
+        vars.put("roomNumber", event.getRoomNumber() != null ? event.getRoomNumber() : "Quầy lễ tân hướng dẫn");
+        vars.put("roomName", event.getRoomName());
+        vars.put("floor", event.getFloor());
+        vars.put("doctorName", event.getDoctorName() != null ? event.getDoctorName() : "Bác sĩ phụ trách");
+
+        String subject = event.getAheadCount() == 0
+                ? "[SmartClinic] Số " + event.getTicketNumber() + " - Quý khách là người tiếp theo, vui lòng đến phòng khám"
+                : "[SmartClinic] Số " + event.getTicketNumber() + " - Sắp đến lượt khám (còn " + event.getAheadCount() + " người)";
+        emailService.sendHtmlMail(event.getToEmail(), subject, "queue-turn-approaching", vars);
     }
 
     private String extractPatientEmail(Patient patient) {

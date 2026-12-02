@@ -24,6 +24,9 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
 
     List<Appointment> findByAppointmentDateAndStatusIn(LocalDate date, Collection<String> statuses);
 
+    // Lịch hẹn trong ngày của một bệnh nhân (dùng khi bệnh nhân tự lấy số online cho bản thân)
+    List<Appointment> findByPatientIdAndAppointmentDateAndStatusIn(Long patientId, LocalDate date, Collection<String> statuses);
+
     // Một bệnh nhân chỉ được giữ 1 lịch hẹn còn hiệu lực với cùng bác sĩ trong cùng ngày
     @Query("SELECT COUNT(a) > 0 FROM Appointment a " +
            "WHERE a.patient.id = :patientId " +

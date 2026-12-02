@@ -39,6 +39,7 @@ class QueueServiceCheckInTest {
     @Mock private AppointmentRepository appointmentRepository;
     @Mock private SimpMessagingTemplate messagingTemplate;
     @Mock private com.demo.be.security.AccessGuard accessGuard;
+    @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @InjectMocks
     private QueueService service;
@@ -425,5 +426,112 @@ class QueueServiceCheckInTest {
         QueueTicketResponse res = service.checkIn(req);
 
         assertThat(res.getPriorityScore()).isEqualTo(20);
+    }
+
+    // ===== Lấy số online cho bản thân khi có lịch hẹn hôm nay =====
+
+    private Patient accountPatientWithoutDob() {
+        return Patient.builder().id(20L).fullName("Nguyễn Thị Hoa").gender("Nữ")
+                .emergencyContactPhone("0988777666").build();
+    }
+
+    private Appointment todayAppointment(Patient owner, ExaminationRoom apptRoom, Doctor doctor) {
+        WorkSchedule ws = WorkSchedule.builder().id(70L).doctor(doctor).examinationRoom(apptRoom)
+                .workDate(LocalDate.now()).status("AVAILABLE").build();
+        return Appointment.builder().id(7L).appointmentCode("LH-007").patient(owner).doctor(doctor)
+                .workSchedule(ws).appointmentDate(LocalDate.now()).status("CONFIRMED")
+                .reasonForVisit("Tái khám huyết áp").build();
+    }
+
+    @Test
+    void selfCheckIn_forSelf_withAppointmentInSameRoom_linksAppointment() {
+        LocalTime now = LocalTime.now();
+        assumeTrue(now.getHour() >= 1 && now.isBefore(LocalTime.of(22, 25)));
+        stubRoomWithCurrentShift();
+        Patient account = accountPatientWithoutDob();
+        when(accessGuard.currentPatient()).thenReturn(Optional.of(account));
+        Appointment appt = todayAppointment(account, room, morningDoctor);
+        when(appointmentRepository.findByPatientIdAndAppointmentDateAndStatusIn(eq(20L), eq(LocalDate.now()), anyCollection()))
+                .thenReturn(List.of(appt));
+        QueueTicket[] saved = stubSaveAndLookupTicket();
+
+        CheckInRequest req = request("Nguyễn Thị Hoa");
+        req.setForSelf(true);
+        service.selfCheckIn(req);
+
+        QueueTicket ticket = saved[0];
+        assertThat(ticket.getHasAppointment()).isTrue();
+        assertThat(ticket.getPriorityScore()).isEqualTo(20);
+        assertThat(ticket.getDoctor()).isEqualTo(morningDoctor); // bác sĩ của lịch hẹn, không phải ca hiện tại
+        assertThat(ticket.getNotes()).isEqualTo("[Lịch hẹn LH-007] Tái khám huyết áp");
+        assertThat(appt.getStatus()).isEqualTo("CHECKED_IN");
+        assertThat(appt.getQueueTicket()).isSameAs(ticket);
+        assertThat(appt.getConfirmedAt()).isNotNull();
+        verify(appointmentRepository).save(appt);
+    }
+
+    @Test
+    void selfCheckIn_forSelf_withAppointmentInAnotherRoom_isRejected() {
+        when(examinationRoomRepository.findByIdForUpdate(room.getId())).thenReturn(Optional.of(room));
+        Patient account = accountPatientWithoutDob();
+        when(accessGuard.currentPatient()).thenReturn(Optional.of(account));
+        ExaminationRoom otherRoom = ExaminationRoom.builder().id(4L).roomNumber("P.202").build();
+        when(appointmentRepository.findByPatientIdAndAppointmentDateAndStatusIn(eq(20L), eq(LocalDate.now()), anyCollection()))
+                .thenReturn(List.of(todayAppointment(account, otherRoom, morningDoctor)));
+
+        CheckInRequest req = request("Nguyễn Thị Hoa");
+        req.setForSelf(true);
+
+        assertThatThrownBy(() -> service.selfCheckIn(req))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("LH-007")
+                .hasMessageContaining("P.202");
+        verify(queueTicketRepository, never()).save(any());
+    }
+
+    // ===== Không cho gắn vé vào hồ sơ đã có tài khoản của người khác =====
+
+    @Test
+    void selfCheckIn_forOthers_matchingRecordOwnedByAnotherAccount_isRejected() {
+        LocalTime now = LocalTime.now();
+        assumeTrue(now.getHour() >= 1 && now.isBefore(LocalTime.of(22, 25)));
+        stubRoomWithCurrentShift();
+        patient.setUser(User.builder().username("nam").email("nam@test.vn").build());
+        when(patientRepository.findByPhoneNumber("0901234567")).thenReturn(List.of(patient));
+        when(accessGuard.currentPatient()).thenReturn(Optional.empty()); // khách không đăng nhập
+
+        assertThatThrownBy(() -> service.selfCheckIn(request("Nguyễn Văn Nam")))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("đã có tài khoản");
+        verify(queueTicketRepository, never()).save(any());
+    }
+
+    @Test
+    void selfCheckIn_forOthers_matchingOwnRecord_isAllowed() {
+        LocalTime now = LocalTime.now();
+        assumeTrue(now.getHour() >= 1 && now.isBefore(LocalTime.of(22, 25)));
+        stubRoomWithCurrentShift();
+        patient.setUser(User.builder().username("nam").build());
+        when(patientRepository.findByPhoneNumber("0901234567")).thenReturn(List.of(patient));
+        when(accessGuard.currentPatient()).thenReturn(Optional.of(patient));
+        QueueTicket[] saved = stubSaveAndLookupTicket();
+
+        service.selfCheckIn(request("Nguyễn Văn Nam"));
+
+        assertThat(saved[0].getPatient()).isSameAs(patient);
+    }
+
+    @Test
+    void selfCheckIn_forOthers_matchingRecordWithoutAccount_stillReusesRecord() {
+        LocalTime now = LocalTime.now();
+        assumeTrue(now.getHour() >= 1 && now.isBefore(LocalTime.of(22, 25)));
+        stubRoomWithCurrentShift();
+        when(patientRepository.findByPhoneNumber("0901234567")).thenReturn(List.of(patient)); // hồ sơ vãng lai, chưa có tài khoản
+        QueueTicket[] saved = stubSaveAndLookupTicket();
+
+        service.selfCheckIn(request("Nguyễn Văn Nam"));
+
+        assertThat(saved[0].getPatient()).isSameAs(patient);
+        verify(accessGuard, never()).currentPatient();
     }
 }

@@ -41,6 +41,7 @@ class QueueServiceCallingTest {
     @Mock private SimpMessagingTemplate messagingTemplate;
 
     @Mock private com.demo.be.security.AccessGuard accessGuard;
+    @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @InjectMocks
     private QueueService service;
@@ -438,5 +439,87 @@ class QueueServiceCallingTest {
         verify(appointmentRepository).save(appointment);
         verify(workScheduleService).releaseSlot(55L);
     }
-}
 
+    // ===== Email báo sắp đến lượt =====
+
+    private QueueTicket waitingTicketWithEmail(long id, String number, String email) {
+        User user = email != null ? User.builder().username("u" + id).email(email).build() : null;
+        Patient p = Patient.builder().id(1000L + id).fullName("BN " + number).user(user).build();
+        return QueueTicket.builder()
+                .id(id).ticketNumber(number).ticketDate(LocalDate.now())
+                .examinationRoom(room).doctor(doctor).patient(p).patientName(p.getFullName())
+                .status("WAITING").priorityScore(10).checkInTime(LocalTime.of(8, (int) id))
+                .build();
+    }
+
+    @Test
+    void notifyApproachingTurns_notifiesOnlyTicketsWithinTwoAhead() {
+        QueueTicket t0 = waitingTicketWithEmail(1L, "P101-001", "a@test.vn");
+        QueueTicket t1 = waitingTicketWithEmail(2L, "P101-002", null);          // không có email -> bỏ qua
+        QueueTicket t2 = waitingTicketWithEmail(3L, "P101-003", "c@test.vn");
+        QueueTicket t3 = waitingTicketWithEmail(4L, "P101-004", "d@test.vn");   // còn 3 người phía trước -> chưa báo
+        when(queueTicketRepository.findRoomQueueByStatus(LocalDate.now(), room.getId(), "WAITING"))
+                .thenReturn(List.of(t0, t1, t2, t3));
+
+        service.notifyApproachingTurns(LocalDate.now(), room.getId());
+
+        org.mockito.ArgumentCaptor<com.demo.be.email.event.QueueTurnApproachingEvent> captor =
+                org.mockito.ArgumentCaptor.forClass(com.demo.be.email.event.QueueTurnApproachingEvent.class);
+        verify(eventPublisher, times(2)).publishEvent(captor.capture());
+        assertThat(captor.getAllValues())
+                .extracting(com.demo.be.email.event.QueueTurnApproachingEvent::getTicketNumber,
+                        com.demo.be.email.event.QueueTurnApproachingEvent::getAheadCount,
+                        com.demo.be.email.event.QueueTurnApproachingEvent::getToEmail)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("P101-001", 0, "a@test.vn"),
+                        org.assertj.core.groups.Tuple.tuple("P101-003", 2, "c@test.vn"));
+        assertThat(t0.getTurnReminderSent()).isTrue();
+        assertThat(t2.getTurnReminderSent()).isTrue();
+        assertThat(t3.getTurnReminderSent()).isFalse();
+        verify(queueTicketRepository).save(t0);
+        verify(queueTicketRepository).save(t2);
+    }
+
+    @Test
+    void notifyApproachingTurns_alreadyNotified_doesNotSendAgain() {
+        QueueTicket t0 = waitingTicketWithEmail(1L, "P101-001", "a@test.vn");
+        t0.setTurnReminderSent(true);
+        when(queueTicketRepository.findRoomQueueByStatus(LocalDate.now(), room.getId(), "WAITING"))
+                .thenReturn(List.of(t0));
+
+        service.notifyApproachingTurns(LocalDate.now(), room.getId());
+
+        verify(eventPublisher, never()).publishEvent(any());
+        verify(queueTicketRepository, never()).save(any());
+    }
+
+    @Test
+    void callNext_notifiesPatientsMovingIntoTopTwo() {
+        mockCurrentDoctor();
+        mockDoctorOnDuty(room.getId());
+
+        QueueTicket t1 = waitingTicketWithEmail(2L, "P101-002", "b@test.vn");
+        QueueTicket t2 = waitingTicketWithEmail(3L, "P101-003", "c@test.vn");
+        QueueTicket t3 = waitingTicketWithEmail(4L, "P101-004", "d@test.vn");
+        QueueTicket t4 = waitingTicketWithEmail(5L, "P101-005", "e@test.vn");
+        t1.setTurnReminderSent(true);
+        t2.setTurnReminderSent(true);
+
+        when(examinationRoomRepository.findById(room.getId())).thenReturn(Optional.of(room));
+        when(queueTicketRepository.findRoomQueueByStatus(LocalDate.now(), room.getId(), "CALLED"))
+                .thenReturn(Collections.emptyList());
+        // Lần 1: danh sách trước khi gọi; lần 2: sau khi waitingTicket đã được gọi
+        when(queueTicketRepository.findRoomQueueByStatus(LocalDate.now(), room.getId(), "WAITING"))
+                .thenReturn(List.of(waitingTicket, t1, t2, t3), List.of(t1, t2, t3, t4));
+        when(queueTicketRepository.save(any(QueueTicket.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.callNext(room.getId());
+
+        org.mockito.ArgumentCaptor<com.demo.be.email.event.QueueTurnApproachingEvent> captor =
+                org.mockito.ArgumentCaptor.forClass(com.demo.be.email.event.QueueTurnApproachingEvent.class);
+        verify(eventPublisher).publishEvent(captor.capture());
+        assertThat(captor.getValue().getTicketNumber()).isEqualTo("P101-004");
+        assertThat(captor.getValue().getAheadCount()).isEqualTo(2);
+        assertThat(t4.getTurnReminderSent()).isFalse();
+    }
+}
