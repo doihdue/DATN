@@ -73,6 +73,11 @@ public class QueueTicket {
     @Column(name = "estimated_waiting_minutes")
     private Integer estimatedWaitingMinutes;
 
+    // Đã gửi email báo "sắp đến lượt" cho vé này chưa (null coi như chưa gửi)
+    @Column(name = "turn_reminder_sent")
+    @Builder.Default
+    private Boolean turnReminderSent = false;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "patient_id")
     private Patient patient;

@@ -1,6 +1,7 @@
 package com.demo.be.service;
 
 import com.demo.be.dto.request.CheckInRequest;
+import com.demo.be.email.event.QueueTurnApproachingEvent;
 import com.demo.be.dto.response.*;
 import com.demo.be.exception.BadRequestException;
 import com.demo.be.exception.ResourceNotFoundException;
@@ -10,6 +11,7 @@ import com.demo.be.security.AccessGuard;
 import com.demo.be.service.WorkScheduleService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -40,7 +42,11 @@ public class QueueService {
             "WAITING", "CALLED", "IN_PROGRESS", "SKIPPED", "WAITING_FOR_RESULTS", "RESULTS_READY");
 
     private static final String EXAM_ROOM_TYPE = "KHAM";
+    // Gửi email "sắp đến lượt" khi số người chờ phía trước <= ngưỡng này
+    static final int TURN_REMINDER_AHEAD_THRESHOLD = 2;
     static final int MAX_SELF_CHECK_INS_PER_PHONE_PER_DAY = 3;
+    // Lịch hẹn còn chờ check-in: bệnh nhân lấy số online cho bản thân sẽ được gắn vào lịch hẹn này
+    private static final Set<String> SELF_CHECK_IN_APPOINTMENT_STATUSES = Set.of("PENDING", "CONFIRMED");
     // SĐT Việt Nam: 0 + 9-10 chữ số (di động 10 số, cố định 11 số)
     private static final java.util.regex.Pattern VN_PHONE = java.util.regex.Pattern.compile("^0\\d{9,10}$");
 
@@ -53,6 +59,7 @@ public class QueueService {
     private final AppointmentRepository appointmentRepository;
     private final SimpMessagingTemplate messagingTemplate;
     private final AccessGuard accessGuard;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Value("${ai.service.url:http://localhost:8000}")
     private String aiServiceUrl;
@@ -111,6 +118,12 @@ public class QueueService {
             }
         }
 
+        // Lấy số cho bản thân khi có lịch hẹn hôm nay: gắn vé vào lịch hẹn (đúng phòng đã hẹn) thay vì cấp số vãng lai,
+        // để lịch hẹn không bị kẹt ở trạng thái chờ và lễ tân không phải check-in lại
+        Appointment selfAppointment = accountPatient != null
+                ? findSelfCheckInAppointment(accountPatient, room, today)
+                : null;
+
         WorkSchedule onDutySchedule = findOnDutySchedule(room.getId(), today, now)
                 .orElseThrow(() -> new BadRequestException("Phòng " + room.getRoomNumber()
                         + " không còn ca trực nào trong hôm nay, vui lòng chọn phòng khác"));
@@ -118,6 +131,9 @@ public class QueueService {
         Doctor doctor = null;
         if (staffDesk && request.getDoctorId() != null) {
             doctor = doctorRepository.findById(request.getDoctorId()).orElse(null);
+        }
+        if (doctor == null && selfAppointment != null) {
+            doctor = selfAppointment.getDoctor();
         }
         if (doctor == null) {
             doctor = onDutySchedule.getDoctor();
@@ -148,6 +164,19 @@ public class QueueService {
                     .filter(p -> p.getFullName() != null && p.getFullName().trim().equalsIgnoreCase(requestedName))
                     .findFirst()
                     .orElse(null);
+        }
+
+        // Lấy số online cho người khác: không cho gắn vé vào hồ sơ đã có tài khoản của người khác
+        // chỉ vì biết họ tên + SĐT (tránh chiếm số trong ngày, hiện vé lạ và gửi email cho chủ tài khoản)
+        if (!staffDesk && accountPatient == null && patient != null && patient.getUser() != null) {
+            Long matchedPatientId = patient.getId();
+            boolean ownRecord = accessGuard.currentPatient()
+                    .map(current -> current.getId() != null && current.getId().equals(matchedPatientId))
+                    .orElse(false);
+            if (!ownRecord) {
+                throw new BadRequestException("Người khám này đã có tài khoản bệnh nhân trên hệ thống. "
+                        + "Vui lòng đăng nhập bằng tài khoản đó để lấy số, hoặc liên hệ quầy tiếp đón.");
+            }
         }
 
         boolean existingPatient = patient != null;
@@ -203,8 +232,8 @@ public class QueueService {
         // Tính điểm ưu tiên (Priority Score Algorithm)
         int priorityScore = 0;
         boolean isEmergency = staffDesk && Boolean.TRUE.equals(request.getIsEmergency());
-        boolean hasAppointment = staffDesk && request.getAppointmentId() != null;
-        if (hasAppointment) {
+        boolean hasAppointment = staffDesk ? request.getAppointmentId() != null : selfAppointment != null;
+        if (staffDesk && hasAppointment) {
             assertValidAppointment(request.getAppointmentId(), patient, today);
         }
 
@@ -249,10 +278,21 @@ public class QueueService {
                 .status("WAITING")
                 .checkInTime(now)
                 .estimatedWaitingMinutes(estimatedMinutes)
-                .notes(request.getNotes())
+                .notes(selfAppointment != null ? appointmentNote(selfAppointment, request.getNotes()) : request.getNotes())
                 .build();
 
         QueueTicket saved = queueTicketRepository.save(ticket);
+
+        if (selfAppointment != null) {
+            selfAppointment.setQueueTicket(saved);
+            selfAppointment.setStatus("CHECKED_IN");
+            if (selfAppointment.getConfirmedAt() == null) {
+                selfAppointment.setConfirmedAt(java.time.LocalDateTime.now());
+            }
+            appointmentRepository.save(selfAppointment);
+            saved.setAppointment(selfAppointment);
+            log.info("-> Lấy số online gắn với lịch hẹn {} -> vé {}", selfAppointment.getAppointmentCode(), ticketNumber);
+        }
         log.info("-> Tiếp đón thành công: Vé số {} cho bệnh nhân {} (Điểm ưu tiên: {})", 
                 ticketNumber, request.getPatientName(), priorityScore);
 
@@ -287,6 +327,42 @@ public class QueueService {
             }
         }
         return formPhone;
+    }
+
+    /**
+     * Lịch hẹn hôm nay (chưa check-in) của bệnh nhân tại phòng đã chọn.
+     * Có lịch hẹn hôm nay nhưng ở phòng khác thì báo lỗi để bệnh nhân chọn đúng phòng đã hẹn.
+     */
+    private Appointment findSelfCheckInAppointment(Patient patient, ExaminationRoom room, LocalDate today) {
+        if (patient.getId() == null) return null;
+        List<Appointment> todays = appointmentRepository
+                .findByPatientIdAndAppointmentDateAndStatusIn(patient.getId(), today, SELF_CHECK_IN_APPOINTMENT_STATUSES)
+                .stream()
+                .filter(a -> a.getQueueTicket() == null)
+                .filter(a -> a.getWorkSchedule() != null && a.getWorkSchedule().getExaminationRoom() != null)
+                .toList();
+        if (todays.isEmpty()) return null;
+
+        return todays.stream()
+                .filter(a -> room.getId().equals(a.getWorkSchedule().getExaminationRoom().getId()))
+                .min(Comparator.comparing(Appointment::getEstimatedStartTime,
+                        Comparator.nullsLast(Comparator.naturalOrder())))
+                .orElseThrow(() -> {
+                    Appointment first = todays.get(0);
+                    String rooms = todays.stream()
+                            .map(a -> a.getWorkSchedule().getExaminationRoom().getRoomNumber())
+                            .distinct()
+                            .collect(Collectors.joining(", "));
+                    return new BadRequestException("Bạn có lịch hẹn hôm nay (mã " + first.getAppointmentCode()
+                            + ") tại phòng " + rooms + ". Vui lòng chọn đúng phòng đã hẹn để được ưu tiên theo lịch hẹn.");
+                });
+    }
+
+    private static String appointmentNote(Appointment appointment, String patientNotes) {
+        String note = "[Lịch hẹn " + appointment.getAppointmentCode() + "]";
+        String extra = (patientNotes != null && !patientNotes.isBlank()) ? patientNotes.trim() : appointment.getReasonForVisit();
+        String full = (extra != null && !extra.isBlank()) ? note + " " + extra : note;
+        return full.length() > 500 ? full.substring(0, 500) : full; // cột notes tối đa 500 ký tự
     }
 
     // Chỉ cộng điểm "đã đặt lịch" khi lịch hẹn có thật, đúng ngày, đúng bệnh nhân và chưa huỷ / chưa khám
@@ -326,6 +402,7 @@ public class QueueService {
         log.info("-> Gọi số tiếp theo tại phòng {}: Vé {}", room.getRoomNumber(), saved.getTicketNumber());
 
         broadcastQueueEvent("TICKET_CALLED", saved, "Mời số " + saved.getTicketNumber() + " vào phòng " + room.getRoomNumber());
+        notifyApproachingTurns(today, roomId);
         return mapToResponse(saved);
     }
 
@@ -427,6 +504,7 @@ public class QueueService {
         log.info("-> Đưa vé nhỡ lượt {} trở lại hàng đợi (điểm ưu tiên mới: {})", saved.getTicketNumber(), saved.getPriorityScore());
 
         broadcastQueueEvent("TICKET_REQUEUED", saved, "Số " + saved.getTicketNumber() + " đã được đưa lại hàng đợi");
+        notifyApproachingTurns(saved.getTicketDate(), saved.getExaminationRoom().getId());
         return mapToResponse(saved);
     }
 
@@ -451,6 +529,7 @@ public class QueueService {
         log.info("-> Đặt ưu tiên khẩn cấp cho vé {}", saved.getTicketNumber());
 
         broadcastQueueEvent("TICKET_EMERGENCY", saved, "Ưu tiên cấp cứu số " + saved.getTicketNumber());
+        notifyApproachingTurns(saved.getTicketDate(), saved.getExaminationRoom().getId());
         return mapToResponse(saved);
     }
 
@@ -489,6 +568,8 @@ public class QueueService {
         ticket.setDoctor(newDoctor);
         ticket.setStatus("WAITING"); // Đưa vào hàng chờ phòng mới
         ticket.setNotes(newNotes);
+        // Sang hàng đợi phòng mới thì vị trí thay đổi, cho phép báo lại khi sắp đến lượt ở phòng mới
+        ticket.setTurnReminderSent(false);
 
         QueueTicket saved = queueTicketRepository.save(ticket);
         log.info("-> Đã chuyển lượt {} từ phòng {} sang phòng {} (Bác sĩ: {})",
@@ -496,6 +577,10 @@ public class QueueService {
                 newDoctor != null ? newDoctor.getFullName() : "Chưa có");
 
         broadcastQueueEvent("TICKET_TRANSFERRED", saved, "Chuyển số " + saved.getTicketNumber() + " sang phòng " + newRoom.getRoomNumber());
+        if (oldRoom != null) {
+            notifyApproachingTurns(saved.getTicketDate(), oldRoom.getId());
+        }
+        notifyApproachingTurns(saved.getTicketDate(), newRoom.getId());
         return mapToResponse(saved);
     }
 
@@ -532,6 +617,9 @@ public class QueueService {
         log.info("-> Đã hủy lượt khám: {} (Lý do: {})", ticket.getTicketNumber(), reason);
 
         broadcastQueueEvent("TICKET_CANCELLED", saved, "Đã hủy lượt số " + saved.getTicketNumber());
+        if (saved.getExaminationRoom() != null) {
+            notifyApproachingTurns(saved.getTicketDate(), saved.getExaminationRoom().getId());
+        }
         return mapToResponse(saved);
     }
 
@@ -853,6 +941,48 @@ public class QueueService {
                 .max()
                 .orElse(0);
         return String.format("%s%03d", prefix, maxSequence + 1);
+    }
+
+    /**
+     * Quét đầu hàng đợi WAITING của phòng: vé nào còn <= TURN_REMINDER_AHEAD_THRESHOLD người phía trước,
+     * bệnh nhân có email và chưa được báo thì đánh dấu và phát sự kiện gửi email "sắp đến lượt".
+     * Email được gửi sau khi transaction commit (xem EmailEventListener).
+     */
+    void notifyApproachingTurns(LocalDate ticketDate, Long roomId) {
+        if (ticketDate == null || roomId == null) return;
+
+        List<QueueTicket> waiting = queueTicketRepository.findRoomQueueByStatus(ticketDate, roomId, "WAITING").stream()
+                .filter(t -> "WAITING".equals(t.getStatus()))
+                .toList();
+
+        int limit = Math.min(waiting.size(), TURN_REMINDER_AHEAD_THRESHOLD + 1);
+        for (int aheadCount = 0; aheadCount < limit; aheadCount++) {
+            QueueTicket ticket = waiting.get(aheadCount);
+            if (Boolean.TRUE.equals(ticket.getTurnReminderSent())) continue;
+
+            Patient patient = ticket.getPatient();
+            String email = (patient != null && patient.getUser() != null) ? patient.getUser().getEmail() : null;
+            if (email == null || email.isBlank()) continue;
+
+            ticket.setTurnReminderSent(true);
+            queueTicketRepository.save(ticket);
+
+            ExaminationRoom room = ticket.getExaminationRoom();
+            Doctor doc = ticket.getDoctor();
+            eventPublisher.publishEvent(QueueTurnApproachingEvent.builder()
+                    .ticketId(ticket.getId())
+                    .toEmail(email.trim())
+                    .patientName(ticket.getPatientName() != null ? ticket.getPatientName() : patient.getFullName())
+                    .ticketNumber(ticket.getTicketNumber())
+                    .roomNumber(room != null ? room.getRoomNumber() : null)
+                    .roomName(room != null ? room.getRoomName() : null)
+                    .floor(room != null ? room.getFloor() : null)
+                    .doctorName(doc != null ? doc.getFullName() : null)
+                    .aheadCount(aheadCount)
+                    .build());
+            log.info("-> Đã lên lịch email báo sắp đến lượt cho vé {} (còn {} người phía trước)",
+                    ticket.getTicketNumber(), aheadCount);
+        }
     }
 
     private void broadcastQueueEvent(String eventType, QueueTicket ticket, String message) {
