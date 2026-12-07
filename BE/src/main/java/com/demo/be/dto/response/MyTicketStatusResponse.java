@@ -31,4 +31,5 @@ public class MyTicketStatusResponse {
     private int positionInQueue;       // Vị trí thứ mấy trong danh sách chờ
     private int waitingAheadCount;     // Có bao nhiêu người đang chờ phía trước
     private int estimatedWaitingMinutes; // Số phút ước tính còn phải chờ
+    private LocalTime expectedCallTime;  // Giờ dự kiến được gọi
 }

@@ -25,6 +25,7 @@ public class DashboardOverviewResponse {
     // 2. Chỉ số thời gian chờ trung bình (phút)
     private double avgWaitingMinutes;
     private String waitTimeAssessment; // "EXCELLENT" (<15m), "NORMAL" (15-30m), "HIGH" (>30m)
+    private WaitPredictionAccuracyDto waitPredictionAccuracy; // Độ chính xác dự đoán thời gian chờ
 
     // 3. Chỉ số lịch hẹn & Tỷ lệ huỷ lịch
     private long totalAppointments;

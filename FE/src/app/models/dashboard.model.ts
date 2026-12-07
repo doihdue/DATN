@@ -20,6 +20,16 @@ export interface RoomStat {
   utilizationRate: number;
 }
 
+// Độ chính xác dự đoán thời gian chờ (dự đoán lúc lấy số so với thời gian chờ thực tế)
+export interface WaitPredictionAccuracy {
+  sampleCount: number;
+  meanAbsoluteError: number;          // phút
+  baselineMeanAbsoluteError?: number; // phút, công thức cũ: số người chờ × thời gian khám cấu hình
+  meanError: number;                  // > 0: dự đoán dư
+  toleranceMinutes: number;
+  withinToleranceRate: number;        // %
+}
+
 export interface DashboardOverview {
   period: 'TODAY' | 'WEEK' | 'MONTH';
   fromDate: string;
@@ -34,6 +44,7 @@ export interface DashboardOverview {
   // Thời gian chờ trung bình
   avgWaitingMinutes: number;
   waitTimeAssessment: 'EXCELLENT' | 'NORMAL' | 'HIGH';
+  waitPredictionAccuracy?: WaitPredictionAccuracy;
 
   // Lịch hẹn & Huỷ lịch
   totalAppointments: number;

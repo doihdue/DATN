@@ -80,8 +80,14 @@
                   </div>
                   <div class="pos-item">
                     <span class="pos-label">Thời gian chờ dự kiến:</span>
-                    <span class="pos-value text-cyan num">~{{ ticket.estimatedWaitingMinutes ?? 10 }} phút</span>
+                    <span class="pos-value text-cyan num">~{{ ticket.estimatedWaitingMinutes ?? 0 }} phút</span>
                   </div>
+                  @if (ticket.status === 'WAITING' && ticket.expectedCallTime) {
+                    <div class="pos-item">
+                      <span class="pos-label">Dự kiến được gọi lúc:</span>
+                      <span class="pos-value text-cyan num">{{ ticket.expectedCallTime.substring(0, 5) }}</span>
+                    </div>
+                  }
                 </div>
 
                 <!-- Guidance alert depending on status -->

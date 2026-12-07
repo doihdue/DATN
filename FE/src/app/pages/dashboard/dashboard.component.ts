@@ -3,7 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { DashboardService } from '../../services/dashboard.service';
-import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.model';
+import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '../../models/dashboard.model';
 
 @Component({
   selector: 'app-dashboard',
@@ -150,6 +150,57 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
             </div>
           </div>
         </div>
+
+        <!-- Độ chính xác dự đoán thời gian chờ -->
+        @if (data()?.waitPredictionAccuracy; as acc) {
+          <div class="card-box accuracy-card">
+            <div class="card-box-header">
+              <div class="card-box-title">
+                <i class="bi bi-bullseye text-primary"></i>
+                Độ Chính Xác Dự Đoán Thời Gian Chờ
+              </div>
+              <span class="date-range-badge">{{ acc.sampleCount }} lượt đã được gọi</span>
+            </div>
+            <div class="card-box-body">
+              @if (acc.sampleCount === 0) {
+                <p class="meta-note mb-0">Chưa có lượt nào được gọi trong khoảng thời gian này để so sánh dự đoán với thực tế.</p>
+              } @else {
+                <div class="accuracy-grid">
+                  <div class="accuracy-item">
+                    <span class="accuracy-label">Sai số trung bình (MAE)</span>
+                    <span class="accuracy-value num">{{ acc.meanAbsoluteError }} <small>phút</small></span>
+                    <span class="meta-note">Dự đoán lúc lấy số so với lúc được gọi</span>
+                  </div>
+                  <div class="accuracy-item">
+                    <span class="accuracy-label">Công thức cũ (MAE)</span>
+                    @if (acc.baselineMeanAbsoluteError != null) {
+                      <span class="accuracy-value num">{{ acc.baselineMeanAbsoluteError }} <small>phút</small></span>
+                      <span class="meta-note" [class.text-success]="getAccuracyImprovement(acc) > 0">
+                        @if (getAccuracyImprovement(acc) > 0) {
+                          Mô hình mới giảm sai số {{ getAccuracyImprovement(acc) }}%
+                        } @else {
+                          Số người chờ × thời gian khám cấu hình
+                        }
+                      </span>
+                    } @else {
+                      <span class="accuracy-value num">--</span>
+                    }
+                  </div>
+                  <div class="accuracy-item">
+                    <span class="accuracy-label">Sai lệch trung bình</span>
+                    <span class="accuracy-value num">{{ acc.meanError > 0 ? '+' : '' }}{{ acc.meanError }} <small>phút</small></span>
+                    <span class="meta-note">{{ getBiasText(acc) }}</span>
+                  </div>
+                  <div class="accuracy-item">
+                    <span class="accuracy-label">Trong ngưỡng ±{{ acc.toleranceMinutes }} phút</span>
+                    <span class="accuracy-value num">{{ acc.withinToleranceRate }}%</span>
+                    <span class="meta-note">Tỷ lệ lượt dự đoán sát thực tế</span>
+                  </div>
+                </div>
+              }
+            </div>
+          </div>
+        }
 
         <!-- Charts and Breakdown Grid -->
         <div class="analytics-grid">
@@ -666,6 +717,47 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
       padding: 1.25rem;
     }
 
+    .accuracy-card {
+      margin-bottom: 1.5rem;
+    }
+
+    .accuracy-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1rem;
+    }
+
+    @media (max-width: 900px) {
+      .accuracy-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    .accuracy-item {
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+
+    .accuracy-label {
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    .accuracy-value {
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: var(--text-main);
+    }
+
+    .accuracy-value small {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
     .date-range-badge {
       font-size: 0.775rem;
       font-weight: 700;
@@ -1138,6 +1230,19 @@ export class DashboardComponent implements OnInit {
     if (val <= 15) return 'bi-lightning-charge-fill';
     if (val <= 30) return 'bi-check-circle-fill';
     return 'bi-exclamation-triangle-fill';
+  }
+
+  getBiasText(acc: WaitPredictionAccuracy): string {
+    if (acc.meanError > 0) return 'Có xu hướng dự đoán dư';
+    if (acc.meanError < 0) return 'Có xu hướng dự đoán thiếu';
+    return 'Không lệch';
+  }
+
+  // % giảm sai số so với công thức cũ
+  getAccuracyImprovement(acc: WaitPredictionAccuracy): number {
+    const base = acc.baselineMeanAbsoluteError;
+    if (!base || base <= 0) return 0;
+    return Math.round(((base - acc.meanAbsoluteError) / base) * 100);
   }
 
   getWaitTimeAssessmentText(): string {
