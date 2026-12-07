@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, inject, signal, computed } from '@angular/core';
+import { Component, OnInit, OnDestroy, HostListener, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -20,6 +20,18 @@ import { MedicineCategory } from '../../models/medicine-category.model';
 import { QueueTicket, RoomQueueOverview } from '../../models/queue.model';
 import { toIsoDate } from '../../utils/date.utils';
 import { LabService, LabOrder, SendLabOrdersRequest } from '../../models/lab.model';
+
+/** Chuẩn hóa chuỗi để tìm kiếm: chữ thường, bỏ dấu tiếng Việt (đ → d), gộp khoảng trắng. */
+function normalizeSearchText(value: string | null | undefined): string {
+  return (value ?? '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 interface PrescribedItemUI extends PrescriptionItemRequest {
   _medicineName: string;
@@ -482,19 +494,19 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
   }
 
   filterMedicinesList(): void {
-    const kw = this.medicineSearchKeyword.trim().toLowerCase();
+    const kw = normalizeSearchText(this.medicineSearchKeyword);
     const catId = this.selectedMedicineCategoryId();
-    let list = this.medicinesList();
+    let list = this.medicinesList().filter(m => m.isActive !== false);
 
-    if (catId) {
+    if (catId !== null) {
       list = list.filter(m => m.categoryId === catId);
     }
 
     if (kw) {
       list = list.filter(m =>
-        m.name.toLowerCase().includes(kw) ||
-        (m.code && m.code.toLowerCase().includes(kw)) ||
-        (m.activeIngredient && m.activeIngredient.toLowerCase().includes(kw))
+        normalizeSearchText(m.name).includes(kw) ||
+        normalizeSearchText(m.code).includes(kw) ||
+        normalizeSearchText(m.activeIngredient).includes(kw)
       );
     }
 
@@ -502,23 +514,50 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
   }
 
   onSearchMedicineInput(): void {
-    const kw = this.medicineSearchKeyword.trim();
-    if (!kw && !this.selectedMedicineCategoryId()) {
-      this.filteredMedicines.set(this.medicinesList().slice(0, 10));
-      this.showMedicineDropdown.set(false);
-      return;
-    }
-    this.showMedicineDropdown.set(true);
     this.filterMedicinesList();
+    this.showMedicineDropdown.set(true);
+  }
+
+  openMedicineDropdown(): void {
+    this.filterMedicinesList();
+    this.showMedicineDropdown.set(true);
   }
 
   selectCategoryFilter(catId: number | null): void {
     this.selectedMedicineCategoryId.set(catId);
-    this.showMedicineDropdown.set(true);
     this.filterMedicinesList();
+    this.showMedicineDropdown.set(true);
+  }
+
+  isMedicinePrescribed(medicineId: number): boolean {
+    return this.prescribedItems.some(i => i.medicineId === medicineId);
+  }
+
+  // Đóng dropdown gợi ý thuốc khi click ra ngoài ô tìm kiếm / bộ lọc nhóm thuốc
+  @HostListener('document:click', ['$event'])
+  onDocumentClick(event: MouseEvent): void {
+    if (!this.showMedicineDropdown()) return;
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest('.medicine-search-wrapper')) {
+      this.showMedicineDropdown.set(false);
+    }
+  }
+
+  @HostListener('document:keydown.escape')
+  onEscapeKey(): void {
+    this.showMedicineDropdown.set(false);
   }
 
   selectMedicine(med: Medicine): void {
+    // Không thêm trùng một loại thuốc vào đơn (trùng sẽ làm lỗi danh sách & lưu đơn)
+    if (this.isMedicinePrescribed(med.id)) {
+      this.showAlert(`Thuốc "${med.name}" đã có trong đơn. Vui lòng chỉnh số lượng ở bảng bên dưới.`, 'danger');
+      this.medicineSearchKeyword = '';
+      this.showMedicineDropdown.set(false);
+      this.filterMedicinesList();
+      return;
+    }
+
     // Kiểm tra cảnh báo dị ứng nếu có
     let hasAllergy = false;
     const history = this.patientHistory();
@@ -550,6 +589,7 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
 
     this.medicineSearchKeyword = '';
     this.showMedicineDropdown.set(false);
+    this.filterMedicinesList();
     this.clearFieldError('prescribedItems');
 
     if (hasAllergy) {
@@ -832,14 +872,23 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
   }
 
   filterLabServices(): void {
-    const kw = this.labSearchKeyword.trim().toLowerCase();
+    const kw = normalizeSearchText(this.labSearchKeyword);
     const cat = this.selectedLabCategory();
     const list = this.availableLabServices().filter(s => {
-      const matchKw = !kw || s.serviceName.toLowerCase().includes(kw) || s.serviceCode.toLowerCase().includes(kw);
+      if (s.isActive === false) return false;
+      const matchKw = !kw ||
+        normalizeSearchText(s.serviceName).includes(kw) ||
+        normalizeSearchText(s.serviceCode).includes(kw) ||
+        normalizeSearchText(s.category).includes(kw);
       const matchCat = cat === 'ALL' || s.category === cat;
       return matchKw && matchCat;
     });
     this.filteredLabServices.set(list);
+  }
+
+  clearLabSearch(): void {
+    this.labSearchKeyword = '';
+    this.filterLabServices();
   }
 
   onLabCategoryChange(cat: string): void {

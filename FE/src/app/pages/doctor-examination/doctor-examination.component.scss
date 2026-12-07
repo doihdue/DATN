@@ -105,25 +105,51 @@ $text-muted: #64748b;
       }
     }
 
-    .btn-finish-exam {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.5rem;
-      background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-      color: #ffffff;
-      border: none;
-      font-weight: 700;
-      padding: 0.55rem 1.25rem;
-      border-radius: 8px;
-      cursor: pointer;
-      box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
-      transition: all 0.2s;
+  }
+}
 
-      &:hover {
-        transform: translateY(-1px);
-        box-shadow: 0 6px 16px rgba(16, 185, 129, 0.35);
-      }
-    }
+.btn-finish-exam {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  color: #ffffff;
+  border: none;
+  font-weight: 700;
+  padding: 0.55rem 1.25rem;
+  border-radius: 8px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
+  transition: all 0.2s;
+
+  &:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 16px rgba(16, 185, 129, 0.35);
+  }
+}
+
+// Bottom action bar (Hoàn tất ca khám ở cuối trang)
+.exam-bottom-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 1rem 1.25rem;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
+
+  .bottom-hint {
+    margin-right: auto;
+    color: #64748b;
+    font-size: 0.85rem;
+  }
+
+  .btn-finish-exam {
+    padding: 0.7rem 1.6rem;
+    font-size: 1rem;
   }
 }
 
@@ -673,6 +699,21 @@ $text-muted: #64748b;
           background: #f0f9ff;
         }
 
+        &.is-added {
+          background: #f8fafc;
+          opacity: 0.75;
+        }
+
+        .badge-added {
+          font-size: 0.7rem;
+          font-weight: 700;
+          color: #15803d;
+          background: #dcfce7;
+          border: 1px solid #bbf7d0;
+          border-radius: 6px;
+          padding: 1px 6px;
+        }
+
         .med-item-main {
           display: flex;
           align-items: center;
@@ -706,6 +747,17 @@ $text-muted: #64748b;
             color: #475569;
             font-style: italic;
           }
+        }
+      }
+
+      .med-dropdown-empty {
+        padding: 0.85rem;
+        color: #64748b;
+        font-size: 0.85rem;
+        text-align: center;
+
+        i {
+          margin-right: 0.35rem;
         }
       }
     }
@@ -1937,6 +1989,21 @@ $text-muted: #64748b;
 // Khối Chỉ Định Cận Lâm Sàng
 .lab-orders-card {
   border-left: 4px solid #3b82f6;
+
+  .search-empty-state {
+    grid-column: 1 / -1;
+    padding: 1.25rem;
+    text-align: center;
+    color: #64748b;
+    font-size: 0.875rem;
+    border: 1px dashed #cbd5e1;
+    border-radius: 8px;
+    background: #f8fafc;
+
+    i {
+      margin-right: 0.35rem;
+    }
+  }
 
   .lab-filter-row {
     display: flex;
