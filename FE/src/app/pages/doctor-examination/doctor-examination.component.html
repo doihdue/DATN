@@ -420,12 +420,12 @@
             <input
               type="text"
               [(ngModel)]="labSearchKeyword"
-              (input)="filterLabServices()"
+              (ngModelChange)="filterLabServices()"
               placeholder="Tìm xét nghiệm: Công thức máu, Đường huyết, X-Quang, Siêu âm..."
               class="form-control"
             />
             @if (labSearchKeyword) {
-              <button type="button" class="btn-clear-lab" (click)="labSearchKeyword = ''; filterLabServices()">×</button>
+              <button type="button" class="btn-clear-lab" (click)="clearLabSearch()" title="Xóa từ khóa">×</button>
             }
           </div>
 
@@ -477,6 +477,12 @@
                   }
                 </div>
               </div>
+            </div>
+          } @empty {
+            <div class="search-empty-state">
+              <i class="bi bi-search"></i>
+              Không tìm thấy dịch vụ xét nghiệm phù hợp
+              @if (labSearchKeyword) { với từ khóa "<strong>{{ labSearchKeyword }}</strong>" }.
             </div>
           }
         </div>
@@ -582,8 +588,10 @@
                 id="medicineSearchInput"
                 type="text"
                 [(ngModel)]="medicineSearchKeyword"
-                (input)="onSearchMedicineInput(); clearFieldError('prescribedItems')"
-                (focus)="showMedicineDropdown.set(true)"
+                (ngModelChange)="onSearchMedicineInput(); clearFieldError('prescribedItems')"
+                (focus)="openMedicineDropdown()"
+                (click)="openMedicineDropdown()"
+                autocomplete="off"
                 placeholder="Gõ tên thuốc hoặc hoạt chất (VD: Paracetamol, Augmentin, Nexium, Cefixim...)"
                 class="form-control search-med-input"
                 [class.is-invalid]="validationErrors['prescribedItems']"
@@ -591,12 +599,15 @@
               <i class="bi bi-search search-icon"></i>
 
               <!-- Autocomplete Dropdown List -->
-              @if (showMedicineDropdown() && filteredMedicines().length > 0) {
+              @if (showMedicineDropdown()) {
                 <div class="medicine-dropdown-menu">
                   @for (med of filteredMedicines(); track med.id) {
-                    <div class="med-dropdown-item" (click)="selectMedicine(med)">
+                    <div class="med-dropdown-item" [class.is-added]="isMedicinePrescribed(med.id)" (click)="selectMedicine(med)">
                       <div class="med-item-main">
                         <span class="med-name">{{ med.name }}</span>
+                        @if (isMedicinePrescribed(med.id)) {
+                          <span class="badge-added"><i class="bi bi-check2"></i> Đã có trong đơn</span>
+                        }
                         <span class="med-unit">({{ med.dosageForm }} - {{ med.unit }})</span>
                         @if (med.categoryName) {
                           <span class="badge bg-info-subtle text-info border border-info-subtle ms-2" style="font-size: 0.72rem; padding: 2px 6px;">{{ med.categoryName }}</span>
@@ -611,6 +622,17 @@
                           <span class="med-usage ms-2">• {{ med.defaultUsageInstructions }}</span>
                         }
                       </div>
+                    </div>
+                  } @empty {
+                    <div class="med-dropdown-empty">
+                      <i class="bi bi-search"></i>
+                      @if (medicinesList().length === 0) {
+                        Chưa tải được danh mục thuốc.
+                      } @else {
+                        Không tìm thấy thuốc phù hợp
+                        @if (medicineSearchKeyword.trim()) { với từ khóa "<strong>{{ medicineSearchKeyword }}</strong>" }
+                        @if (selectedMedicineCategoryId() !== null) { trong nhóm đang lọc }.
+                      }
                     </div>
                   }
                 </div>
@@ -843,6 +865,43 @@
           </div>
         </div>
       </div>
+    </div>
+
+    <!-- Thanh thao tác cuối trang: Hoàn tất ca khám (không cần cuộn lên đầu trang) -->
+    <div class="exam-bottom-actions">
+      <span class="bottom-hint">
+        <i class="bi bi-info-circle"></i> Kiểm tra lại thông tin trước khi hoàn tất ca khám.
+      </span>
+
+      @if (selectedLabServices().length > 0) {
+        <button
+          type="button"
+          class="btn btn-warning btn-send-lab-top"
+          [disabled]="submittingLab() || !currentTicket()"
+          title="Lưu tạm hồ sơ & Gửi chỉ định sang phòng xét nghiệm"
+          (click)="sendLabOrders()"
+        >
+          @if (submittingLab()) {
+            <span class="spinner-sm"></span> Đang Gửi...
+          } @else {
+            <i class="bi bi-send-check-fill"></i> Gửi Chỉ Định XN ({{ selectedLabServices().length }})
+          }
+        </button>
+      }
+
+      <button
+        type="button"
+        class="btn btn-success btn-finish-exam"
+        [disabled]="submitting() || !currentTicket()"
+        [title]="!currentTicket() ? 'Chưa có bệnh nhân nào trong phòng khám để lưu' : 'Hoàn tất ca khám & lưu hồ sơ bệnh án'"
+        (click)="saveExamination()"
+      >
+        @if (submitting()) {
+          <span class="spinner-sm"></span> Đang Lưu Hồ Sơ...
+        } @else {
+          <i class="bi bi-check2-circle"></i> Hoàn Tất Ca Khám & Kê Đơn
+        }
+      </button>
     </div>
   </main>
 
