@@ -28,9 +28,6 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 import java.util.HashMap;
 import java.util.Map;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.*;
-import org.springframework.web.client.RestTemplate;
 
 @Service
 @RequiredArgsConstructor
@@ -60,15 +57,12 @@ public class QueueService {
     private final SimpMessagingTemplate messagingTemplate;
     private final AccessGuard accessGuard;
     private final ApplicationEventPublisher eventPublisher;
-
-    @Value("${ai.service.url:http://localhost:8000}")
-    private String aiServiceUrl;
-
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final WaitTimeEstimator waitTimeEstimator;
 
     @Transactional
     public QueueTicketResponse checkIn(CheckInRequest request) {
-        return mapToResponse(issueTicket(request, true));
+        QueueTicket ticket = issueTicket(request, true);
+        return mapToResponse(ticket, waitTimeEstimator.forecastRoom(ticket.getExaminationRoom().getId()));
     }
 
     @Transactional
@@ -253,14 +247,6 @@ public class QueueService {
             priorityScore += 20; // Ưu tiên bệnh nhân đã đặt trước
         }
 
-        // Tính thời gian chờ ước tính: số người đang chờ * thời gian khám trung bình (15 phút)
-        long waitingAhead = queueTicketRepository.findRoomQueueByStatus(
-                today, room.getId(), "WAITING"
-        ).size();
-        int avgConsultTime = (doctor != null && doctor.getAverageConsultationTime() != null)
-                ? doctor.getAverageConsultationTime() : 15;
-        int estimatedMinutes = (int) (waitingAhead * avgConsultTime);
-
         QueueTicket ticket = QueueTicket.builder()
                 .ticketNumber(ticketNumber)
                 .ticketDate(today)
@@ -277,11 +263,12 @@ public class QueueService {
                 .priorityScore(priorityScore)
                 .status("WAITING")
                 .checkInTime(now)
-                .estimatedWaitingMinutes(estimatedMinutes)
                 .notes(selfAppointment != null ? appointmentNote(selfAppointment, request.getNotes()) : request.getNotes())
                 .build();
 
         QueueTicket saved = queueTicketRepository.save(ticket);
+        // Dự đoán lúc lấy số được lưu lại để sau này so với thời gian chờ thực tế
+        recordWaitEstimate(saved);
 
         if (selfAppointment != null) {
             selfAppointment.setQueueTicket(saved);
@@ -395,8 +382,10 @@ public class QueueService {
 
         // Bệnh nhân có điểm ưu tiên cao nhất tiếp theo
         QueueTicket nextTicket = waitingList.get(0);
+        LocalTime callTime = LocalTime.now();
         nextTicket.setStatus("CALLED");
-        nextTicket.setCallTime(LocalTime.now());
+        nextTicket.setCallTime(callTime);
+        recordActualWait(nextTicket, callTime);
 
         QueueTicket saved = queueTicketRepository.save(nextTicket);
         log.info("-> Gọi số tiếp theo tại phòng {}: Vé {}", room.getRoomNumber(), saved.getTicketNumber());
@@ -501,6 +490,7 @@ public class QueueService {
         ticket.setNotes(ticket.getNotes() != null ? ticket.getNotes() + " " + requeueNote : requeueNote);
 
         QueueTicket saved = queueTicketRepository.save(ticket);
+        recordWaitEstimate(saved);
         log.info("-> Đưa vé nhỡ lượt {} trở lại hàng đợi (điểm ưu tiên mới: {})", saved.getTicketNumber(), saved.getPriorityScore());
 
         broadcastQueueEvent("TICKET_REQUEUED", saved, "Số " + saved.getTicketNumber() + " đã được đưa lại hàng đợi");
@@ -526,6 +516,7 @@ public class QueueService {
         int currentScore = ticket.getPriorityScore() != null ? ticket.getPriorityScore() : 0;
         ticket.setPriorityScore(currentScore + 100);
         QueueTicket saved = queueTicketRepository.save(ticket);
+        recordWaitEstimate(saved);
         log.info("-> Đặt ưu tiên khẩn cấp cho vé {}", saved.getTicketNumber());
 
         broadcastQueueEvent("TICKET_EMERGENCY", saved, "Ưu tiên cấp cứu số " + saved.getTicketNumber());
@@ -572,6 +563,7 @@ public class QueueService {
         ticket.setTurnReminderSent(false);
 
         QueueTicket saved = queueTicketRepository.save(ticket);
+        recordWaitEstimate(saved);
         log.info("-> Đã chuyển lượt {} từ phòng {} sang phòng {} (Bác sĩ: {})",
                 ticket.getTicketNumber(), oldRoomNum, newRoom.getRoomNumber(),
                 newDoctor != null ? newDoctor.getFullName() : "Chưa có");
@@ -625,9 +617,11 @@ public class QueueService {
 
     public List<QueueTicketResponse> getRecentTicketsToday() {
         LocalDate today = LocalDate.now();
+        // Mỗi phòng chỉ dự đoán một lần cho cả danh sách
+        Map<Long, WaitTimeEstimator.RoomForecast> forecasts = new HashMap<>();
         return queueTicketRepository.findTop20ByTicketDateOrderByCheckInTimeDesc(today)
                 .stream()
-                .map(this::mapToResponse)
+                .map(t -> mapToResponse(t, liveForecast(t, forecasts)))
                 .collect(Collectors.toList());
     }
 
@@ -659,7 +653,7 @@ public class QueueService {
         QueueTicket ticket = queueTicketRepository.findById(ticketId)
                 .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "id", ticketId));
 
-        return mapToResponse(ticket);
+        return mapToResponse(ticket, liveForecast(ticket, new HashMap<>()));
     }
 
     @Transactional(readOnly = true)
@@ -690,9 +684,10 @@ public class QueueService {
                 .filter(t -> "CALLED".equals(t.getStatus()))
                 .findFirst().orElse(null);
 
+        WaitTimeEstimator.RoomForecast forecast = waitTimeEstimator.forecastRoom(room.getId());
         List<QueueTicketResponse> waiting = allTickets.stream()
                 .filter(t -> "WAITING".equals(t.getStatus()))
-                .map(this::mapToResponse)
+                .map(t -> mapToResponse(t, forecast))
                 .collect(Collectors.toList());
 
         List<QueueTicketResponse> resultsReady = allTickets.stream()
@@ -715,10 +710,6 @@ public class QueueService {
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
 
-        int avgTime = (doctor != null && doctor.getAverageConsultationTime() != null)
-                ? doctor.getAverageConsultationTime() : 15;
-        int estimatedWait = (waiting.size() + resultsReady.size()) * avgTime;
-
         return RoomQueueOverviewResponse.builder()
                 .examinationRoomId(room.getId())
                 .roomNumber(room.getRoomNumber())
@@ -736,7 +727,7 @@ public class QueueService {
                 .completedTickets(completed)
                 .totalWaitingCount(waiting.size() + resultsReady.size())
                 .totalExaminedCount(completed.size())
-                .estimatedWaitMinutes(estimatedWait)
+                .estimatedWaitMinutes(forecast.newcomerWaitMinutes())
                 .build();
     }
 
@@ -821,13 +812,17 @@ public class QueueService {
         int aheadCount = 0;
         int position = 0;
         int waitMinutes = 0;
+        LocalTime expectedCallTime = null;
 
         if ("WAITING".equals(ticket.getStatus()) && room != null) {
-            aheadCount = (int) queueTicketRepository.countWaitingAhead(
-                    today, room.getId(), ticket.getPriorityScore(), ticket.getCheckInTime()
-            );
-            position = aheadCount + 1;
-            waitMinutes = predictWaitingTimeWithML(aheadCount, doc, ticket);
+            Optional<WaitTimeEstimator.TicketForecast> forecast =
+                    waitTimeEstimator.forecastRoom(room.getId()).forTicket(ticket);
+            if (forecast.isPresent()) {
+                aheadCount = forecast.get().aheadCount();
+                position = forecast.get().position();
+                waitMinutes = forecast.get().waitMinutes();
+                expectedCallTime = forecast.get().expectedCallTime();
+            }
         }
 
         return MyTicketStatusResponse.builder()
@@ -847,6 +842,7 @@ public class QueueService {
                 .positionInQueue(position)
                 .waitingAheadCount(aheadCount)
                 .estimatedWaitingMinutes(waitMinutes)
+                .expectedCallTime(expectedCallTime)
                 .build();
     }
 
@@ -1046,9 +1042,47 @@ public class QueueService {
         return sb.toString().trim();
     }
 
+    /**
+     * Lưu dự đoán thời gian chờ hiện tại của vé (lúc lấy số, chuyển phòng, đưa lại hàng đợi, chuyển cấp cứu).
+     * Mốc thời gian đo thời gian chờ thực tế cũng được đặt lại về lúc này.
+     */
+    private void recordWaitEstimate(QueueTicket ticket) {
+        if (!"WAITING".equals(ticket.getStatus()) || ticket.getExaminationRoom() == null) return;
+        waitTimeEstimator.forecastRoom(ticket.getExaminationRoom().getId()).forTicket(ticket).ifPresent(f -> {
+            ticket.setEstimatedWaitingMinutes(f.waitMinutes());
+            ticket.setBaselineWaitingMinutes(f.baselineMinutes());
+            ticket.setEstimatedAt(LocalTime.now());
+            ticket.setActualWaitingMinutes(null);
+        });
+    }
+
+    // Thời gian chờ thực tế: từ lúc đưa ra dự đoán tới lúc được gọi
+    private static void recordActualWait(QueueTicket ticket, LocalTime callTime) {
+        LocalTime from = ticket.getEstimatedAt() != null ? ticket.getEstimatedAt() : ticket.getCheckInTime();
+        if (from != null && !callTime.isBefore(from)) {
+            ticket.setActualWaitingMinutes((int) java.time.Duration.between(from, callTime).toMinutes());
+        }
+    }
+
+    // Dự đoán của phòng chứa vé (chỉ cần cho vé đang chờ), dùng lại trong cùng một danh sách
+    private WaitTimeEstimator.RoomForecast liveForecast(QueueTicket ticket,
+                                                        Map<Long, WaitTimeEstimator.RoomForecast> cache) {
+        if (!"WAITING".equals(ticket.getStatus()) || ticket.getExaminationRoom() == null
+                || !LocalDate.now().equals(ticket.getTicketDate())) {
+            return null;
+        }
+        return cache.computeIfAbsent(ticket.getExaminationRoom().getId(), waitTimeEstimator::forecastRoom);
+    }
+
     private QueueTicketResponse mapToResponse(QueueTicket ticket) {
+        return mapToResponse(ticket, null);
+    }
+
+    /** Với vé đang chờ và có dự đoán của phòng: trả về số phút chờ còn lại tính tại thời điểm hiện tại. */
+    private QueueTicketResponse mapToResponse(QueueTicket ticket, WaitTimeEstimator.RoomForecast forecast) {
         ExaminationRoom room = ticket.getExaminationRoom();
         Doctor doc = ticket.getDoctor();
+        Optional<WaitTimeEstimator.TicketForecast> live = forecast != null ? forecast.forTicket(ticket) : Optional.empty();
 
         return QueueTicketResponse.builder()
                 .id(ticket.getId())
@@ -1068,7 +1102,11 @@ public class QueueService {
                 .callTime(ticket.getCallTime())
                 .startTime(ticket.getStartTime())
                 .endTime(ticket.getEndTime())
-                .estimatedWaitingMinutes(ticket.getEstimatedWaitingMinutes())
+                .estimatedWaitingMinutes(live.map(WaitTimeEstimator.TicketForecast::waitMinutes)
+                        .orElse(ticket.getEstimatedWaitingMinutes()))
+                .expectedCallTime(live.map(WaitTimeEstimator.TicketForecast::expectedCallTime).orElse(null))
+                .initialEstimatedWaitingMinutes(ticket.getEstimatedWaitingMinutes())
+                .actualWaitingMinutes(ticket.getActualWaitingMinutes())
                 .notes(ticket.getNotes())
                 .examinationRoomId(room != null ? room.getId() : null)
                 .roomNumber(room != null ? room.getRoomNumber() : null)
@@ -1077,36 +1115,5 @@ public class QueueService {
                 .doctorName(doc != null ? doc.getFullName() : null)
                 .specialtyName(doc != null && doc.getSpecialty() != null ? doc.getSpecialty().getName() : null)
                 .build();
-    }
-
-    private int predictWaitingTimeWithML(int aheadCount, Doctor doc, QueueTicket ticket) {
-        if (aheadCount <= 0) return 2;
-        int defaultWait = aheadCount * (doc != null && doc.getAverageConsultationTime() != null ? doc.getAverageConsultationTime() : 15);
-        try {
-            Map<String, Object> req = new HashMap<>();
-            req.put("waiting_ahead", aheadCount);
-            req.put("emergency_ahead", 0);
-            req.put("specialty_id", (doc != null && doc.getSpecialty() != null && doc.getSpecialty().getId() != null) ? doc.getSpecialty().getId() : 1);
-            req.put("doctor_exp", (doc != null && doc.getYearsOfExperience() != null) ? doc.getYearsOfExperience() : 8);
-            req.put("has_appointment", Boolean.TRUE.equals(ticket.getHasAppointment()) ? 1 : 0);
-            req.put("hour_of_day", LocalTime.now().getHour());
-            req.put("day_of_week", LocalDate.now().getDayOfWeek().getValue() - 1);
-            req.put("is_morning", LocalTime.now().getHour() < 12 ? 1 : 0);
-
-            HttpHeaders headers = new HttpHeaders();
-            headers.setContentType(MediaType.APPLICATION_JSON);
-            HttpEntity<Map<String, Object>> entity = new HttpEntity<>(req, headers);
-
-            ResponseEntity<Map> res = restTemplate.postForEntity(aiServiceUrl + "/api/ai/predict-waiting-time", entity, Map.class);
-            if (res.getStatusCode().is2xxSuccessful() && res.getBody() != null) {
-                Map<String, Object> data = (Map<String, Object>) res.getBody().get("data");
-                if (data != null && data.containsKey("predicted_minutes")) {
-                    return ((Number) data.get("predicted_minutes")).intValue();
-                }
-            }
-        } catch (Exception e) {
-            log.warn("AI Service prediction unavailable, using heuristic waiting time: {}", e.getMessage());
-        }
-        return defaultWait;
     }
 }

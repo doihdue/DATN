@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal, computed } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -19,7 +19,7 @@ import {
   templateUrl: './home.component.html',
   styleUrl: './home.component.scss'
 })
-export class HomeComponent implements OnInit {
+export class HomeComponent implements OnInit, OnDestroy {
   readonly authService = inject(AuthService);
   private readonly queueService = inject(QueueService);
   private readonly notificationService = inject(NotificationService);
@@ -115,8 +115,27 @@ export class HomeComponent implements OnInit {
     return overview?.waitingTickets ?? [];
   });
 
+  // Bệnh nhân: tự tải lại phiếu đang chờ để cập nhật vị trí và thời gian chờ dự kiến
+  private ticketRefreshTimer: ReturnType<typeof setInterval> | null = null;
+
   ngOnInit(): void {
     this.refreshData();
+    if (this.authService.hasRole('PATIENT')) {
+      this.ticketRefreshTimer = setInterval(() => this.refreshMyTicket(), 30000);
+    }
+  }
+
+  ngOnDestroy(): void {
+    if (this.ticketRefreshTimer) clearInterval(this.ticketRefreshTimer);
+  }
+
+  private refreshMyTicket(): void {
+    const status = this.myActiveTicket()?.status;
+    if (status !== 'WAITING' && status !== 'CALLED') return;
+    this.queueService.getMyActiveTicket().subscribe({
+      next: res => this.myActiveTicket.set(res.success && res.data ? res.data : null),
+      error: () => { }
+    });
   }
 
   // Load all initial data based on authenticated role

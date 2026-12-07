@@ -70,8 +70,22 @@ public class QueueTicket {
     @Column(name = "end_time")
     private LocalTime endTime;
 
+    // Số phút chờ dự đoán tại thời điểm estimatedAt (lúc lấy số, hoặc lúc chuyển phòng / đưa lại hàng đợi / chuyển cấp cứu).
+    // Giữ nguyên giá trị này để so với thời gian chờ thực tế, đánh giá độ chính xác của mô hình dự đoán.
     @Column(name = "estimated_waiting_minutes")
     private Integer estimatedWaitingMinutes;
+
+    // Thời điểm đưa ra dự đoán estimatedWaitingMinutes
+    @Column(name = "estimated_at")
+    private LocalTime estimatedAt;
+
+    // Dự đoán theo công thức cũ (số người chờ × thời gian khám cấu hình của bác sĩ), dùng làm mốc so sánh
+    @Column(name = "baseline_waiting_minutes")
+    private Integer baselineWaitingMinutes;
+
+    // Thời gian chờ thực tế = giờ được gọi lần đầu - estimatedAt (null khi chưa được gọi)
+    @Column(name = "actual_waiting_minutes")
+    private Integer actualWaitingMinutes;
 
     // Đã gửi email báo "sắp đến lượt" cho vé này chưa (null coi như chưa gửi)
     @Column(name = "turn_reminder_sent")

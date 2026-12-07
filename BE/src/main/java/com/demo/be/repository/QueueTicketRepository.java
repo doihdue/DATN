@@ -99,6 +99,21 @@ public interface QueueTicketRepository extends JpaRepository<QueueTicket, Long> 
 
     boolean existsByPatientId(Long patientId);
 
+    // Các ca khám trực tiếp gần nhất của bác sĩ (không đi làm cận lâm sàng, vì khi đó endTime - startTime
+    // gồm cả thời gian chờ kết quả). Dùng để ước lượng thời gian khám một bệnh nhân.
+    @Query("SELECT q FROM QueueTicket q " +
+           "WHERE q.doctor.id = :doctorId AND q.status = 'COMPLETED' " +
+           "AND q.startTime IS NOT NULL AND q.endTime IS NOT NULL " +
+           "AND NOT EXISTS (SELECT l.id FROM LabOrder l WHERE l.medicalRecord.queueTicket = q) " +
+           "ORDER BY q.ticketDate DESC, q.endTime DESC")
+    List<QueueTicket> findRecentDirectConsultations(@Param("doctorId") Long doctorId,
+                                                   org.springframework.data.domain.Pageable pageable);
+
+    long countByExaminationRoomIdAndTicketDateBetween(Long roomId, LocalDate from, LocalDate to);
+
+    long countByExaminationRoomIdAndTicketDateBetweenAndStatusIn(
+            Long roomId, LocalDate from, LocalDate to, Collection<String> statuses);
+
     // Số vé đã cấp trong ngày cho một SĐT (mọi trạng thái, kể cả đã huỷ) để chặn lấy số online hàng loạt
     long countByTicketDateAndPatientPhone(LocalDate ticketDate, String patientPhone);
 }

@@ -403,6 +403,9 @@ import { RouterLink } from '@angular/router';
                           }
                           <span>• Giờ lấy số: {{ t.checkInTime }}</span>
                           <span>• Điểm: <strong class="num">{{ t.priorityScore }}</strong></span>
+                          @if (t.expectedCallTime) {
+                            <span>• Dự kiến gọi: <strong class="num">{{ t.expectedCallTime.substring(0, 5) }}</strong> (~{{ t.estimatedWaitingMinutes }} phút)</span>
+                          }
                         </div>
                         @if (t.notes) {
                           <div class="row-patient-note">

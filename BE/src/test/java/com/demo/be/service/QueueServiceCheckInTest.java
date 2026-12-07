@@ -40,6 +40,8 @@ class QueueServiceCheckInTest {
     @Mock private SimpMessagingTemplate messagingTemplate;
     @Mock private com.demo.be.security.AccessGuard accessGuard;
     @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
+    // Dự đoán thời gian chờ có test riêng (WaitTimeEstimatorTest); ở đây chỉ cần trả về kết quả rỗng
+    @Mock(answer = org.mockito.Answers.RETURNS_MOCKS) private WaitTimeEstimator waitTimeEstimator;
 
     @InjectMocks
     private QueueService service;

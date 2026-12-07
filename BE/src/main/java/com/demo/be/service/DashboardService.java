@@ -3,6 +3,7 @@ package com.demo.be.service;
 import com.demo.be.dto.dashboard.DailyStatDto;
 import com.demo.be.dto.dashboard.DashboardOverviewResponse;
 import com.demo.be.dto.dashboard.RoomStatDto;
+import com.demo.be.dto.dashboard.WaitPredictionAccuracyDto;
 import com.demo.be.model.Appointment;
 import com.demo.be.model.ExaminationRoom;
 import com.demo.be.model.QueueTicket;
@@ -197,6 +198,7 @@ public class DashboardService {
                 .todayCompleted(todayCompleted)
                 .avgWaitingMinutes(avgWaitingMinutes)
                 .waitTimeAssessment(waitTimeAssessment)
+                .waitPredictionAccuracy(calculatePredictionAccuracy(allTickets))
                 .totalAppointments(totalAppointments)
                 .confirmedAppointments(confirmedAppointments)
                 .completedAppointments(completedAppointments)
@@ -206,6 +208,40 @@ public class DashboardService {
                 .dailyStats(dailyStats)
                 .roomStats(roomStats)
                 .build();
+    }
+
+    static final int PREDICTION_TOLERANCE_MINUTES = 5;
+
+    // So dự đoán lưu lúc lấy số với thời gian chờ thực tế (chỉ các vé đã được gọi)
+    static WaitPredictionAccuracyDto calculatePredictionAccuracy(List<QueueTicket> tickets) {
+        long n = 0, within = 0, baselineN = 0;
+        double absSum = 0, signedSum = 0, baselineAbsSum = 0;
+        for (QueueTicket t : tickets) {
+            Integer predicted = t.getEstimatedWaitingMinutes();
+            Integer actual = t.getActualWaitingMinutes();
+            if (predicted == null || actual == null) continue;
+            int error = predicted - actual;
+            n++;
+            absSum += Math.abs(error);
+            signedSum += error;
+            if (Math.abs(error) <= PREDICTION_TOLERANCE_MINUTES) within++;
+            if (t.getBaselineWaitingMinutes() != null) {
+                baselineN++;
+                baselineAbsSum += Math.abs(t.getBaselineWaitingMinutes() - actual);
+            }
+        }
+        return WaitPredictionAccuracyDto.builder()
+                .sampleCount(n)
+                .meanAbsoluteError(n > 0 ? round1(absSum / n) : 0)
+                .baselineMeanAbsoluteError(baselineN > 0 ? round1(baselineAbsSum / baselineN) : null)
+                .meanError(n > 0 ? round1(signedSum / n) : 0)
+                .toleranceMinutes(PREDICTION_TOLERANCE_MINUTES)
+                .withinToleranceRate(n > 0 ? round1(within * 100.0 / n) : 0)
+                .build();
+    }
+
+    private static double round1(double value) {
+        return Math.round(value * 10.0) / 10.0;
     }
 
     private double calculateAverageWaitMinutes(List<QueueTicket> tickets) {

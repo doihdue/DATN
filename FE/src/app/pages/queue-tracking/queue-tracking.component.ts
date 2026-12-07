@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -202,8 +202,14 @@ import { toIsoDate } from '../../utils/date.utils';
                     <div class="q-metric-icon"><i class="bi bi-stopwatch-fill"></i></div>
                     <div class="q-metric-val">~{{ ticketResult()!.estimatedWaitingMinutes }}'</div>
                     <div class="q-metric-label">Ước tính chờ</div>
+                    @if (ticketResult()!.expectedCallTime) {
+                      <div class="q-metric-sub">Dự kiến gọi lúc {{ formatHourMinute(ticketResult()!.expectedCallTime) }}</div>
+                    }
                   </div>
                 </div>
+                <p class="auto-refresh-hint">
+                  <i class="bi bi-arrow-repeat"></i> Thời gian chờ tự cập nhật mỗi {{ autoRefreshSeconds }} giây theo tình hình phòng khám
+                </p>
               }
 
               @if (ticketResult()!.status === 'COMPLETED') {
@@ -1056,6 +1062,20 @@ import { toIsoDate } from '../../utils/date.utils';
       margin-top: 0.25rem;
     }
 
+    .q-metric-sub {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: #0369a1;
+      margin-top: 0.15rem;
+    }
+
+    .auto-refresh-hint {
+      margin: 0.5rem 0 0;
+      font-size: 0.75rem;
+      color: #94a3b8;
+      text-align: center;
+    }
+
     /* Clinical Information Grid */
     .clinic-info-grid {
       display: grid;
@@ -1409,7 +1429,7 @@ import { toIsoDate } from '../../utils/date.utils';
     }
   `]
 })
-export class QueueTrackingComponent implements OnInit {
+export class QueueTrackingComponent implements OnInit, OnDestroy {
   private readonly queueService = inject(QueueService);
   private readonly scheduleService = inject(ScheduleService);
   private readonly medicalRecordService = inject(MedicalRecordService);
@@ -1453,6 +1473,10 @@ export class QueueTrackingComponent implements OnInit {
 
   // Thông tin người thân đang gõ dở, giữ lại khi chuyển qua lại giữa "Bản thân" và "Người thân"
   private relativeDraft = { patientName: '', patientPhone: '' };
+
+  // Vé còn đang chờ / đang được gọi thì tự tải lại để cập nhật vị trí và thời gian chờ dự kiến
+  readonly autoRefreshSeconds = 30;
+  private autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
   ngOnInit(): void {
     // Guard patientOrGuestGuard đã xử lý redirect nếu là nhân viên y tế
@@ -1577,13 +1601,60 @@ export class QueueTrackingComponent implements OnInit {
           this.ticketResult.set(res.data);
         }
         this.loadingSearch.set(false);
+        this.syncAutoRefresh();
       },
       error: err => {
+        this.stopAutoRefresh();
         this.ticketResult.set(null);
         this.errorMessage.set(err.error?.message || 'Không tìm thấy số phiếu khám này trong ngày hôm nay.');
         this.loadingSearch.set(false);
       }
     });
+  }
+
+  ngOnDestroy(): void {
+    this.stopAutoRefresh();
+  }
+
+  private syncAutoRefresh(): void {
+    const status = this.ticketResult()?.status;
+    if (status === 'WAITING' || status === 'CALLED') {
+      if (!this.autoRefreshTimer) {
+        this.autoRefreshTimer = setInterval(() => this.silentRefresh(), this.autoRefreshSeconds * 1000);
+      }
+    } else {
+      this.stopAutoRefresh();
+    }
+  }
+
+  private stopAutoRefresh(): void {
+    if (this.autoRefreshTimer) {
+      clearInterval(this.autoRefreshTimer);
+      this.autoRefreshTimer = null;
+    }
+  }
+
+  // Tải lại vé đang hiển thị mà không bật trạng thái loading; lỗi mạng tạm thời thì giữ dữ liệu cũ
+  private silentRefresh(): void {
+    const ticketNumber = this.ticketResult()?.ticketNumber;
+    if (!ticketNumber) {
+      this.stopAutoRefresh();
+      return;
+    }
+    this.queueService.getMyTicketStatus(ticketNumber).subscribe({
+      next: res => {
+        if (res.success && res.data) {
+          this.ticketResult.set(res.data);
+          this.syncAutoRefresh();
+        }
+      },
+      error: () => { }
+    });
+  }
+
+  // "09:40:12.345" -> "09:40"
+  formatHourMinute(time?: string): string {
+    return time ? time.substring(0, 5) : '--:--';
   }
 
   setForSelf(value: boolean): void {
