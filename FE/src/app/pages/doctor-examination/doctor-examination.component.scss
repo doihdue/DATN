@@ -2270,3 +2270,361 @@ $text-muted: #64748b;
   }
 }
 
+
+// ==========================================================================
+// GIAO DIỆN GỌN (đỡ rối mắt)
+// Toàn bộ phần chỉnh giao diện nằm trong khối này: xóa khối là quay về
+// giao diện cũ. Nguyên tắc: nền trắng phẳng, ít bóng đổ / gradient,
+// màu đỏ - cam chỉ dành cho cảnh báo quan trọng (cấp cứu, dị ứng, bất thường).
+// ==========================================================================
+$calm-border: #e5e7eb;
+$calm-muted: #6b7280;
+$calm-text: #1f2937;
+
+.exam-workspace-page {
+  background: #f6f7f9;
+}
+
+// --- Thanh trên cùng ---
+.exam-top-bar {
+  box-shadow: none;
+  border-color: $calm-border;
+  padding: 0.7rem 1.1rem;
+  margin-bottom: 1rem;
+
+  .top-bar-left .exam-title-badge {
+    font-size: 1rem;
+    font-weight: 700;
+    color: $calm-text;
+
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      box-shadow: none;
+      animation: none;
+    }
+  }
+
+  .top-bar-right .btn-history {
+    border-color: $calm-border;
+    font-weight: 500;
+
+    .history-count {
+      background: #eef2f7;
+      color: $calm-text;
+    }
+  }
+}
+
+// Nút chính: màu xanh đặc, không gradient / bóng
+.btn-finish-exam {
+  background: #059669;
+  box-shadow: none;
+
+  &:hover:not(:disabled) {
+    background: #047857;
+    transform: none;
+    box-shadow: none;
+  }
+
+  &:disabled {
+    background: #9ca3af;
+    cursor: not-allowed;
+  }
+}
+
+// Nút gửi chỉ định XN: viền cam nhẹ thay cho khối cam đậm
+.btn-send-lab-top,
+.lab-orders-card .selected-lab-summary-bar .summary-right .btn-send-lab-orders {
+  background: #ffffff;
+  color: #b45309;
+  border: 1px solid #f59e0b;
+  box-shadow: none;
+  font-weight: 600;
+
+  &:hover:not(:disabled) {
+    background: #fffbeb;
+    color: #92400e;
+    transform: none;
+  }
+}
+
+.exam-bottom-actions {
+  box-shadow: none;
+  border-color: $calm-border;
+}
+
+// --- Thẻ thông tin bệnh nhân ---
+.patient-banner-card {
+  background: #ffffff;
+  border-color: $calm-border;
+  box-shadow: none;
+  padding: 0.9rem 1.25rem;
+  margin-bottom: 1rem;
+
+  .patient-main-info {
+    .patient-avatar-box {
+      width: 46px;
+      height: 46px;
+      font-size: 1.4rem;
+      background: #e0f2fe;
+      color: $primary-dark;
+      box-shadow: none;
+    }
+
+    .patient-name-row {
+      flex-wrap: wrap;
+
+      .patient-name {
+        font-size: 1.2rem;
+        font-weight: 700;
+      }
+
+      .ticket-badge {
+        background: #eef2f7;
+        color: $calm-text;
+        font-weight: 600;
+      }
+    }
+
+    .patient-details-row {
+      flex-wrap: wrap;
+      gap: 0.4rem 1.25rem;
+      font-size: 0.85rem;
+
+      span i {
+        color: #9ca3af;
+      }
+    }
+  }
+
+  .patient-allergy-box {
+    border-color: $calm-border;
+  }
+
+  &.patient-empty-state {
+    background: #fffbeb;
+    border-color: #fde68a;
+    box-shadow: none;
+
+    .empty-patient-icon {
+      background: #fef3c7;
+      color: #b45309;
+      box-shadow: none;
+    }
+  }
+}
+
+// --- Chỉ số sinh tồn ---
+.vital-signs-bar {
+  box-shadow: none;
+  border-color: $calm-border;
+  margin-bottom: 1rem;
+
+  .vital-box-label {
+    color: $calm-text;
+    font-weight: 600;
+    border-right: 1px solid $calm-border;
+
+    i {
+      color: $primary;
+    }
+  }
+
+  .vitals-grid .vital-item {
+    label {
+      text-transform: none;
+      font-weight: 600;
+      font-size: 0.78rem;
+      color: $calm-muted;
+    }
+
+    .vital-input-group {
+      background: #ffffff;
+      border-color: #d1d5db;
+
+      &:focus-within {
+        border-color: $primary;
+      }
+    }
+  }
+}
+
+// --- Các khối nội dung ---
+.exam-workspace-content {
+  gap: 1rem;
+}
+
+.exam-section-card {
+  border-color: $calm-border;
+  box-shadow: none;
+
+  .card-header {
+    background: #ffffff;
+    border-bottom-color: #f1f3f5;
+    padding: 0.8rem 1.25rem;
+
+    .section-title {
+      font-size: 0.98rem;
+      font-weight: 700;
+      color: $calm-text;
+
+      i {
+        color: $primary;
+      }
+    }
+
+    // Nhãn trạng thái: chữ xám nhỏ, không khung màu
+    .sub-tag {
+      background: transparent;
+      border: none;
+      color: $calm-muted;
+      font-weight: 500;
+      padding: 0;
+
+      &.tag-active {
+        background: transparent;
+        border: none;
+        color: #047857;
+      }
+
+      &.tag-disabled,
+      &.tag-info {
+        background: transparent;
+        border: none;
+        color: $calm-muted;
+      }
+
+      &.tag-required {
+        background: transparent;
+        border: none;
+        color: #dc2626;
+      }
+    }
+  }
+}
+
+// Bỏ viền màu bên trái của các khối xét nghiệm
+.lab-results-card,
+.lab-orders-card {
+  border-left: 1px solid $calm-border;
+}
+
+.pulse-indicator {
+  animation: none;
+  width: 8px;
+  height: 8px;
+}
+
+// Nhãn form nhẹ hơn
+.form-label {
+  font-weight: 600;
+  color: #374151;
+}
+
+// Gợi ý bệnh thường gặp: bỏ khung đứt nét
+.quick-diagnoses-box {
+  background: transparent;
+  border: none;
+  padding: 0.25rem 0 0;
+
+  .quick-title {
+    font-weight: 600;
+    color: $calm-muted;
+  }
+
+  .quick-tags .btn-quick-tag {
+    border-color: $calm-border;
+    font-weight: 500;
+    color: #4b5563;
+  }
+}
+
+// Bộ lọc dạng "pill": trạng thái chọn dùng nền nhạt thay vì khối màu đặc
+.medicine-search-wrapper .category-pills-row .btn-pill,
+.lab-orders-card .lab-filter-row .lab-categories-pills .btn-lab-pill {
+  background: #ffffff;
+  border-color: $calm-border;
+  font-weight: 500;
+  color: #4b5563;
+
+  &:hover {
+    background: #f3f4f6;
+  }
+
+  &.active {
+    background: #e0f2fe;
+    border-color: #7dd3fc;
+    color: $primary-dark;
+    box-shadow: none;
+    font-weight: 600;
+  }
+}
+
+.medicine-search-wrapper .search-input-box .search-med-input {
+  background: #ffffff;
+  border-color: #d1d5db;
+}
+
+// Danh sách dịch vụ xét nghiệm: thấp hơn, thẻ gọn hơn
+.lab-orders-card {
+  .lab-services-grid {
+    max-height: 300px;
+    gap: 0.5rem;
+
+    .lab-service-card {
+      padding: 0.6rem 0.7rem;
+      border-color: $calm-border;
+
+      &.selected {
+        border-color: #7dd3fc;
+        background: #f0f9ff;
+        box-shadow: none;
+      }
+
+      .lab-card-info {
+        .lab-code-row .lab-category-badge {
+          background: #f3f4f6;
+          color: $calm-muted;
+        }
+
+        .lab-meta-row .lab-price {
+          color: $calm-text;
+        }
+      }
+    }
+  }
+
+  .selected-lab-summary-bar {
+    background: #f9fafb;
+    border-color: $calm-border;
+
+    .summary-left .selected-chips .chip-item {
+      background: #ffffff;
+      border-color: $calm-border;
+      color: $calm-text;
+    }
+
+    .summary-right .total-fee-box .fee-val {
+      color: $calm-text;
+    }
+  }
+}
+
+// Bảng kết quả XN: tiêu đề cột không viết hoa
+.lab-results-table thead th {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 600;
+}
+
+.revisit-inner-box {
+  background: #ffffff;
+  border-color: $calm-border;
+}
+
+.quick-days-btn-group .btn-day {
+  background: #ffffff;
+  border-color: $calm-border;
+  font-weight: 500;
+}

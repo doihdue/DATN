@@ -6,7 +6,7 @@
         <i class="bi bi-arrow-left"></i> Quay lại Bàn Điều Phối
       </a>
       <div class="exam-title-badge">
-        <span class="live-dot"></span> BÀN KHÁM BỆNH BÁC SĨ
+        <span class="live-dot"></span> Bàn khám bệnh
       </div>
     </div>
 
@@ -203,7 +203,7 @@
     <div class="card exam-section-card section-diagnosis">
       <div class="card-header">
         <h3 class="section-title">
-          <i class="bi bi-clipboard2-pulse"></i> 1. Khám Lâm Sàng &amp; Chẩn Đoán Bệnh
+          <i class="bi bi-clipboard2-pulse"></i> 1. Khám lâm sàng &amp; chẩn đoán
         </h3>
         <span class="sub-tag tag-required">Bắt buộc</span>
       </div>
@@ -296,8 +296,8 @@
         <div class="card-header d-flex justify-content-between align-items-center">
           <div class="d-flex align-items-center gap-2">
             <span class="pulse-indicator"></span>
-            <h3 class="section-title text-success mb-0">
-              <i class="bi bi-file-earmark-medical-fill"></i> Kết Quả Cận Lâm Sàng &amp; Xét Nghiệm (Pha 2)
+            <h3 class="section-title mb-0">
+              <i class="bi bi-file-earmark-medical"></i> Kết quả cận lâm sàng
             </h3>
           </div>
           <span class="sub-tag tag-active">
@@ -403,8 +403,8 @@
     <div class="card exam-section-card lab-orders-card">
       <div class="card-header d-flex justify-content-between align-items-center">
         <div class="d-flex align-items-center gap-2">
-          <h3 class="section-title text-primary mb-0">
-            <i class="bi bi-eyedropper"></i> Chỉ Định Cận Lâm Sàng &amp; Kỹ Thuật Xét Nghiệm (Pha 1)
+          <h3 class="section-title mb-0">
+            <i class="bi bi-eyedropper"></i> 2. Chỉ định cận lâm sàng
           </h3>
         </div>
         <span class="sub-tag" [ngClass]="selectedLabServices().length > 0 ? 'tag-active' : 'tag-disabled'">
@@ -518,7 +518,7 @@
                 @if (submittingLab()) {
                   <span class="spinner-sm"></span> Đang Gửi Chỉ Định...
                 } @else {
-                  <i class="bi bi-send-fill"></i> GỬI CHỈ ĐỊNH XÉT NGHIỆM &amp; TẠM DỪNG
+                  <i class="bi bi-send"></i> Gửi chỉ định xét nghiệm &amp; tạm dừng
                 }
               </button>
             </div>
@@ -538,7 +538,7 @@
             class="form-check-input"
           />
           <label for="prescriptionCheck" class="section-title mb-0 cursor-pointer">
-            <i class="bi bi-capsule"></i> 2. Kê Đơn Thuốc Điều Trị
+            <i class="bi bi-capsule"></i> 3. Kê đơn thuốc
           </label>
         </div>
         <span class="sub-tag" [ngClass]="hasPrescription ? 'tag-active' : 'tag-disabled'">
@@ -775,9 +775,8 @@
     <div class="card exam-section-card section-followup">
       <div class="card-header d-flex justify-content-between align-items-center">
         <h3 class="section-title">
-          <i class="bi bi-calendar-check"></i> 3. Dặn Dò &amp; Hẹn Lịch Tái Khám
+          <i class="bi bi-calendar-check"></i> 4. Dặn dò &amp; hẹn tái khám
         </h3>
-        <span class="sub-tag tag-info">Theo dõi &amp; Chăm sóc</span>
       </div>
 
       <div class="card-body">
