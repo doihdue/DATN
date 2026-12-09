@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, ElementRef, OnInit, inject, signal, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -10,7 +10,7 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
   standalone: true,
   imports: [CommonModule, FormsModule],
   template: `
-    <div class="dashboard-page">
+    <div class="dashboard-page" #reportRoot>
       <!-- Page Header -->
       <div class="page-header">
         <div class="header-left">
@@ -55,8 +55,12 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
             <i class="bi bi-arrow-clockwise" [class.spin]="isLoading()"></i> Làm mới
           </button>
 
-          <button class="btn btn-primary" (click)="triggerPrint()" title="In / Xuất PDF báo cáo">
-            <i class="bi bi-printer"></i> In Báo Cáo
+          <button class="btn btn-primary" (click)="exportPdf()" [disabled]="isLoading() || isExporting() || !data()" title="Xuất báo cáo ra file PDF">
+            @if (isExporting()) {
+              <i class="bi bi-arrow-repeat spin"></i> Đang xuất...
+            } @else {
+              <i class="bi bi-file-earmark-pdf"></i> Xuất PDF
+            }
           </button>
         </div>
       </div>
@@ -1149,6 +1153,8 @@ export class DashboardComponent implements OnInit {
 
   readonly selectedPeriod = signal<'TODAY' | 'WEEK' | 'MONTH'>('WEEK');
   readonly isLoading = signal(false);
+  readonly isExporting = signal(false);
+  private readonly reportRoot = viewChild<ElementRef<HTMLElement>>('reportRoot');
   readonly data = signal<DashboardOverview | null>(null);
 
   ngOnInit(): void {
@@ -1199,8 +1205,80 @@ export class DashboardComponent implements OnInit {
     });
   }
 
-  triggerPrint(): void {
-    window.print();
+  async exportPdf(): Promise<void> {
+    const root = this.reportRoot()?.nativeElement;
+    if (!root || this.isExporting()) return;
+    this.isExporting.set(true);
+
+    try {
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+        import('html2canvas'),
+        import('jspdf')
+      ]);
+
+      const canvas = await html2canvas(root, {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        windowWidth: 1400,
+        onclone: (doc) => {
+          // Ẩn các nút thao tác, bỏ cuộn ngang để biểu đồ hiển thị đủ trong PDF
+          doc.querySelectorAll<HTMLElement>('.header-actions, .legend-scroll-hint')
+            .forEach(el => el.style.display = 'none');
+          doc.querySelectorAll<HTMLElement>('.chart-scroll-wrapper, .table-responsive')
+            .forEach(el => el.style.overflow = 'visible');
+          doc.querySelectorAll<HTMLElement>('.container-month')
+            .forEach(el => { el.style.minWidth = '0'; el.style.gap = '2px'; });
+          doc.querySelectorAll<HTMLElement>('.column-month')
+            .forEach(el => el.style.minWidth = '0');
+          doc.querySelectorAll<HTMLElement>('.column-month .bar-dow')
+            .forEach(el => el.style.fontSize = '0.6rem');
+          doc.querySelectorAll<HTMLElement>('.column-month .bar-date, .column-month .wait-pill')
+            .forEach(el => el.style.fontSize = '0.55rem');
+        }
+      });
+
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const margin = 8;
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const contentWidth = pageWidth - margin * 2;
+      const contentHeight = pageHeight - margin * 2;
+
+      // Số pixel canvas tương ứng với chiều cao 1 trang
+      const pxPerMm = canvas.width / contentWidth;
+      const pageHeightPx = Math.floor(contentHeight * pxPerMm);
+
+      let offsetY = 0;
+      let pageIndex = 0;
+      while (offsetY < canvas.height) {
+        const sliceHeight = Math.min(pageHeightPx, canvas.height - offsetY);
+        const pageCanvas = document.createElement('canvas');
+        pageCanvas.width = canvas.width;
+        pageCanvas.height = sliceHeight;
+        const ctx = pageCanvas.getContext('2d')!;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+        ctx.drawImage(canvas, 0, offsetY, canvas.width, sliceHeight, 0, 0, canvas.width, sliceHeight);
+
+        if (pageIndex > 0) pdf.addPage();
+        pdf.addImage(pageCanvas.toDataURL('image/jpeg', 0.92), 'JPEG',
+          margin, margin, contentWidth, sliceHeight / pxPerMm);
+
+        offsetY += sliceHeight;
+        pageIndex++;
+      }
+
+      const periodLabel = { TODAY: 'hom-nay', WEEK: '7-ngay', MONTH: '30-ngay' }[this.selectedPeriod()];
+      const now = new Date();
+      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+      pdf.save(`bao-cao-thong-ke-${periodLabel}-${stamp}.pdf`);
+    } catch (err) {
+      console.error('Xuất PDF thất bại', err);
+      alert('Không thể xuất file PDF. Vui lòng thử lại.');
+    } finally {
+      this.isExporting.set(false);
+    }
   }
 
   // Helper methods for metrics
