@@ -85,7 +85,7 @@ import { AuthService } from '../../services/auth.service';
             <div class="form-group">
               <div class="label-row">
                 <label class="form-label required" for="password">Mật khẩu</label>
-                <a href="javascript:void(0)" class="forgot-link">Quên mật khẩu?</a>
+                <a routerLink="/forgot-password" class="forgot-link">Quên mật khẩu?</a>
               </div>
               <div class="input-wrapper">
                 <i class="bi bi-key input-icon"></i>
