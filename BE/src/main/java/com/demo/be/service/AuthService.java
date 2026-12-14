@@ -15,7 +15,11 @@ import com.demo.be.model.*;
 import com.demo.be.repository.*;
 import com.demo.be.security.JwtService;
 import com.demo.be.security.UserPrincipal;
+import com.demo.be.dto.request.ForgotPasswordRequest;
+import com.demo.be.email.service.EmailService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -25,14 +29,21 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class AuthService {
+
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -45,6 +56,10 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
     private final JwtService jwtService;
+    private final EmailService emailService;
+
+    @Value("${app.frontend-url:http://localhost:4200}")
+    private String frontendUrl;
 
     @Transactional
     public AuthResponse register(RegisterRequest request) {
@@ -345,6 +360,64 @@ public class AuthService {
         userRepository.save(user);
 
         refreshTokenRepository.deleteByUser(user);
+    }
+
+    /**
+     * Quên mật khẩu: tạo mật khẩu ngẫu nhiên mới và gửi về email của tài khoản.
+     * Không báo cho client biết email có tồn tại hay không, để tránh dò tìm tài khoản.
+     */
+    @Transactional
+    public void forgotPassword(ForgotPasswordRequest request) {
+        String email = request.getEmail().trim();
+        User user = userRepository.findByEmail(email).orElse(null);
+
+        if (user == null) {
+            log.info("Yêu cầu quên mật khẩu cho email không tồn tại: {}", email);
+            return;
+        }
+        if (!"ACTIVE".equalsIgnoreCase(user.getStatus())) {
+            log.info("Bỏ qua quên mật khẩu: tài khoản {} không ở trạng thái ACTIVE", user.getUsername());
+            return;
+        }
+
+        String newPassword = generateRandomPassword();
+        user.setPasswordHash(passwordEncoder.encode(newPassword));
+        user.setPasswordChangedAt(LocalDateTime.now());
+        userRepository.save(user);
+        refreshTokenRepository.deleteByUser(user);
+
+        String fullName = user.getPerson() != null ? user.getPerson().getFullName() : user.getUsername();
+        Map<String, Object> variables = new HashMap<>();
+        variables.put("fullName", fullName);
+        variables.put("username", user.getUsername());
+        variables.put("newPassword", newPassword);
+        variables.put("loginUrl", frontendUrl + "/login");
+
+        emailService.sendHtmlMail(user.getEmail(), "[SmartClinic] Cấp lại mật khẩu tài khoản",
+                "forgot-password", variables);
+    }
+
+    private String generateRandomPassword() {
+        // Bỏ các ký tự dễ nhầm (0/O, 1/l/I)
+        String upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+        String lower = "abcdefghijkmnpqrstuvwxyz";
+        String digits = "23456789";
+        String special = "@#$%";
+        String all = upper + lower + digits + special;
+
+        List<Character> chars = new ArrayList<>();
+        chars.add(upper.charAt(SECURE_RANDOM.nextInt(upper.length())));
+        chars.add(lower.charAt(SECURE_RANDOM.nextInt(lower.length())));
+        chars.add(digits.charAt(SECURE_RANDOM.nextInt(digits.length())));
+        chars.add(special.charAt(SECURE_RANDOM.nextInt(special.length())));
+        while (chars.size() < 10) {
+            chars.add(all.charAt(SECURE_RANDOM.nextInt(all.length())));
+        }
+        Collections.shuffle(chars, SECURE_RANDOM);
+
+        StringBuilder sb = new StringBuilder();
+        chars.forEach(sb::append);
+        return sb.toString();
     }
 
     @Transactional(readOnly = true)

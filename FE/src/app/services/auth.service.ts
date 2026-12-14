@@ -116,6 +116,10 @@ export class AuthService {
     return this.http.post<ApiResponse<void>>(`${this.apiUrl}/change-password`, request);
   }
 
+  forgotPassword(email: string): Observable<ApiResponse<void>> {
+    return this.http.post<ApiResponse<void>>(`${this.apiUrl}/forgot-password`, { email });
+  }
+
   hasRole(role: string): boolean {
     const formatted = role.startsWith('ROLE_') ? role : `ROLE_${role}`;
     const raw = role.startsWith('ROLE_') ? role.substring(5) : role;

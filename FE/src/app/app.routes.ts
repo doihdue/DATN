@@ -2,6 +2,7 @@ import { Routes } from '@angular/router';
 import { HomeComponent } from './pages/home/home.component';
 import { LoginComponent } from './pages/login/login.component';
 import { RegisterComponent } from './pages/register/register.component';
+import { ForgotPasswordComponent } from './pages/forgot-password/forgot-password.component';
 import { SpecialtiesComponent } from './pages/specialties/specialties.component';
 import { SchedulesComponent } from './pages/schedules/schedules.component';
 import { QueueControlComponent } from './pages/queue-control/queue-control.component';
@@ -29,6 +30,7 @@ export const routes: Routes = [
   { path: '', component: HomeComponent, title: 'MedQueue - Trang chủ' },
   { path: 'login', component: LoginComponent, title: 'Đăng nhập - MedQueue' },
   { path: 'register', component: RegisterComponent, title: 'Đăng ký hồ sơ khám - MedQueue' },
+  { path: 'forgot-password', component: ForgotPasswordComponent, title: 'Quên mật khẩu - MedQueue' },
   {
     path: 'profile',
     component: ProfileComponent,
