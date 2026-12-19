@@ -442,6 +442,41 @@ class QueueServiceCallingTest {
         verify(workScheduleService).releaseSlot(55L);
     }
 
+    @Test
+    void cancelTicket_walkIn_releasesSlotOfShift() {
+        WorkSchedule shift = WorkSchedule.builder().id(56L).build();
+        waitingTicket.setSlotSchedule(shift);
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+        when(queueTicketRepository.save(any(QueueTicket.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.cancelTicket(100L, "Bệnh nhân về");
+
+        verify(workScheduleService).releaseSlot(56L);
+        assertThat(waitingTicket.getSlotSchedule()).isNull();
+    }
+
+    @Test
+    void transferTicket_walkIn_movesSlotToShiftOfTargetRoom() {
+        ExaminationRoom targetRoom = ExaminationRoom.builder().id(2L).roomNumber("P.102").build();
+        WorkSchedule targetShift = WorkSchedule.builder()
+                .id(51L).doctor(Doctor.builder().id(11L).fullName("BS. Phòng 102").build()).examinationRoom(targetRoom)
+                .workDate(LocalDate.now()).startTime(LocalTime.MIN).endTime(LocalTime.MAX)
+                .status("AVAILABLE").build();
+        waitingTicket.setSlotSchedule(WorkSchedule.builder().id(50L).build());
+
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+        when(examinationRoomRepository.findById(2L)).thenReturn(Optional.of(targetRoom));
+        when(workScheduleService.findOnDutySchedule(eq(2L), any(LocalDate.class), any(LocalTime.class)))
+                .thenReturn(Optional.of(targetShift));
+        when(workScheduleService.moveSlot(50L, 51L)).thenReturn(targetShift);
+        when(queueTicketRepository.save(any(QueueTicket.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.transferTicket(100L, 2L, "Phòng 101 quá tải");
+
+        verify(workScheduleService).moveSlot(50L, 51L);
+        assertThat(waitingTicket.getSlotSchedule()).isSameAs(targetShift);
+    }
+
     // ===== Email báo sắp đến lượt =====
 
     private QueueTicket waitingTicketWithEmail(long id, String number, String email) {

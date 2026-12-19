@@ -247,10 +247,14 @@ public class QueueService {
             priorityScore += 20; // Ưu tiên bệnh nhân đã đặt trước
         }
 
+        // Vé vãng lai chiếm 1 chỗ của ca đang trực; vé đi từ lịch hẹn thì lịch hẹn đã giữ chỗ từ lúc đặt
+        WorkSchedule slotSchedule = hasAppointment ? null : workScheduleService.occupySlot(onDutySchedule.getId());
+
         QueueTicket ticket = QueueTicket.builder()
                 .ticketNumber(ticketNumber)
                 .ticketDate(today)
                 .examinationRoom(room)
+                .slotSchedule(slotSchedule)
                 .doctor(doctor)
                 .patient(patient)
                 .patientName(request.getPatientName().trim())
@@ -555,6 +559,11 @@ public class QueueService {
 
         String newNotes = ticket.getNotes() != null ? ticket.getNotes() + " " + noteTransfer : noteTransfer;
 
+        // Vé vãng lai: trả chỗ ở ca cũ, chiếm chỗ ở ca đang trực của phòng mới
+        if (ticket.getSlotSchedule() != null) {
+            ticket.setSlotSchedule(workScheduleService.moveSlot(ticket.getSlotSchedule().getId(), newSchedule.getId()));
+        }
+
         ticket.setExaminationRoom(newRoom);
         ticket.setDoctor(newDoctor);
         ticket.setStatus("WAITING"); // Đưa vào hàng chờ phòng mới
@@ -603,6 +612,11 @@ public class QueueService {
             if (appointment.getWorkSchedule() != null) {
                 workScheduleService.releaseSlot(appointment.getWorkSchedule().getId());
             }
+        }
+        // Vé vãng lai: trả lại chỗ đã chiếm trên ca trực
+        if (ticket.getSlotSchedule() != null) {
+            workScheduleService.releaseSlot(ticket.getSlotSchedule().getId());
+            ticket.setSlotSchedule(null);
         }
 
         QueueTicket saved = queueTicketRepository.save(ticket);
