@@ -428,6 +428,47 @@ class QueueServiceCheckInTest {
         QueueTicketResponse res = service.checkIn(req);
 
         assertThat(res.getPriorityScore()).isEqualTo(20);
+        // Lịch hẹn đã giữ chỗ lúc đặt, không chiếm thêm chỗ của ca
+        verify(workScheduleService, never()).occupySlot(any());
+    }
+
+    // ===== Khách vãng lai chiếm chỗ của ca trực =====
+
+    @Test
+    void staffCheckIn_walkIn_occupiesSlotOfOnDutyShift() {
+        LocalTime now = LocalTime.now();
+        assumeTrue(now.getHour() >= 1 && now.isBefore(LocalTime.of(22, 25)));
+        WorkSchedule current = shift(afternoonDoctor, now.minusMinutes(30), now.plusMinutes(90), "AVAILABLE");
+        current.setId(60L);
+        when(examinationRoomRepository.findByIdForUpdate(room.getId())).thenReturn(Optional.of(room));
+        when(workScheduleService.findOnDutySchedule(eq(room.getId()), any(), any())).thenReturn(Optional.of(current));
+        when(workScheduleService.occupySlot(60L)).thenReturn(current);
+        when(patientRepository.findByPhoneNumber("0901234567")).thenReturn(List.of(patient));
+        stubSaveTicket();
+
+        service.checkIn(request("Nguyễn Văn Nam"));
+
+        ArgumentCaptor<QueueTicket> captor = ArgumentCaptor.forClass(QueueTicket.class);
+        verify(queueTicketRepository).save(captor.capture());
+        assertThat(captor.getValue().getSlotSchedule()).isSameAs(current);
+        verify(workScheduleService).occupySlot(60L);
+    }
+
+    @Test
+    void selfCheckIn_withoutAppointment_alsoOccupiesSlot() {
+        LocalTime now = LocalTime.now();
+        assumeTrue(now.getHour() >= 1 && now.isBefore(LocalTime.of(22, 25)));
+        WorkSchedule current = shift(afternoonDoctor, now.minusMinutes(30), now.plusMinutes(90), "AVAILABLE");
+        current.setId(61L);
+        when(examinationRoomRepository.findByIdForUpdate(room.getId())).thenReturn(Optional.of(room));
+        when(workScheduleService.findOnDutySchedule(eq(room.getId()), any(), any())).thenReturn(Optional.of(current));
+        when(workScheduleService.occupySlot(61L)).thenReturn(current);
+        when(patientRepository.findByPhoneNumber("0901234567")).thenReturn(List.of(patient));
+        QueueTicket[] saved = stubSaveAndLookupTicket();
+
+        service.selfCheckIn(request("Nguyễn Văn Nam"));
+
+        assertThat(saved[0].getSlotSchedule()).isSameAs(current);
     }
 
     // ===== Lấy số online cho bản thân khi có lịch hẹn hôm nay =====
@@ -470,6 +511,8 @@ class QueueServiceCheckInTest {
         assertThat(appt.getQueueTicket()).isSameAs(ticket);
         assertThat(appt.getConfirmedAt()).isNotNull();
         verify(appointmentRepository).save(appt);
+        assertThat(ticket.getSlotSchedule()).isNull();
+        verify(workScheduleService, never()).occupySlot(any());
     }
 
     @Test

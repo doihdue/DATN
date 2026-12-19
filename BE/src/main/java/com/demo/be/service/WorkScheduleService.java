@@ -18,6 +18,8 @@ import com.demo.be.repository.DoctorRepository;
 import com.demo.be.repository.ExaminationRoomRepository;
 import com.demo.be.repository.UserRepository;
 import com.demo.be.repository.WorkScheduleRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -46,6 +48,7 @@ public class WorkScheduleService {
     private final AppointmentRepository appointmentRepository;
     private final UserRepository userRepository;
     private final ApplicationEventPublisher eventPublisher;
+    private final EntityManager entityManager;
 
     @Transactional(readOnly = true)
     public List<WorkScheduleResponse> getSchedules(
@@ -243,11 +246,11 @@ public class WorkScheduleService {
                 || !schedule.getStartTime().equals(request.getStartTime())
                 || !schedule.getEndTime().equals(request.getEndTime());
         if (booked > 0 && timeChanged) {
-            throw new BadRequestException("Ca làm việc đã có " + booked + " lịch hẹn của bệnh nhân nên không thể đổi ngày/giờ. "
+            throw new BadRequestException("Ca làm việc đã có " + booked + " bệnh nhân (đặt lịch hoặc lấy số tại quầy) nên không thể đổi ngày/giờ. "
                     + "Chỉ có thể đổi bác sĩ, phòng khám hoặc số bệnh nhân tối đa.");
         }
         if (request.getMaxPatients() < booked) {
-            throw new BadRequestException("Số bệnh nhân tối đa không được nhỏ hơn số lịch hẹn đã đặt (" + booked + ")");
+            throw new BadRequestException("Số bệnh nhân tối đa không được nhỏ hơn số bệnh nhân đã đặt lịch / lấy số (" + booked + ")");
         }
 
         // Kiểm tra trùng lịch, bỏ qua chính ca đang sửa
@@ -326,7 +329,7 @@ public class WorkScheduleService {
 
         if (schedule.getCurrentBookedCount() > 0) {
             throw new BadRequestException("Không thể xóa ca làm việc vì đã có " + 
-                    schedule.getCurrentBookedCount() + " bệnh nhân đặt lịch. Hãy chọn Hủy ca!");
+                    schedule.getCurrentBookedCount() + " bệnh nhân đặt lịch hoặc lấy số. Hãy chọn Hủy ca!");
         }
 
         workScheduleRepository.delete(schedule);
@@ -456,10 +459,42 @@ public class WorkScheduleService {
                 .anyMatch(ws -> ws.getDoctor() != null && doctorId.equals(ws.getDoctor().getId()));
     }
 
-    // Trả lại 1 chỗ trống trên ca trực khi hủy vé hàng đợi gắn với lịch hẹn online
+    // Khách vãng lai được cấp số cũng chiếm 1 chỗ của ca trực, để trang đặt lịch online thấy đúng số chỗ còn lại.
+    // Không chặn khi ca đã đầy: người đã có mặt tại phòng khám vẫn được tiếp đón, ca chỉ ngừng nhận đặt online.
+    @Transactional
+    public WorkSchedule occupySlot(Long scheduleId) {
+        WorkSchedule schedule = lockFresh(scheduleId);
+        if (schedule == null) return null;
+        int booked = (schedule.getCurrentBookedCount() != null ? schedule.getCurrentBookedCount() : 0) + 1;
+        schedule.setCurrentBookedCount(booked);
+        if (!"CANCELLED".equals(schedule.getStatus())
+                && schedule.getMaxPatients() != null
+                && booked >= schedule.getMaxPatients()) {
+            schedule.setStatus("FULL");
+        }
+        return workScheduleRepository.save(schedule);
+    }
+
+    // Chuyển chỗ đang chiếm từ ca này sang ca khác (khi chuyển phòng vé vãng lai)
+    @Transactional
+    public WorkSchedule moveSlot(Long fromScheduleId, Long toScheduleId) {
+        if (fromScheduleId.equals(toScheduleId)) {
+            return workScheduleRepository.findById(toScheduleId).orElse(null);
+        }
+        // Khoá theo thứ tự id để hai lượt chuyển ngược chiều nhau không chờ khoá lẫn nhau (deadlock)
+        if (fromScheduleId < toScheduleId) {
+            releaseSlot(fromScheduleId);
+            return occupySlot(toScheduleId);
+        }
+        WorkSchedule target = occupySlot(toScheduleId);
+        releaseSlot(fromScheduleId);
+        return target;
+    }
+
+    // Trả lại 1 chỗ trống trên ca trực khi hủy vé hàng đợi (vé gắn lịch hẹn online hoặc vé vãng lai)
     @Transactional
     public void releaseSlot(Long scheduleId) {
-        WorkSchedule schedule = workScheduleRepository.findByIdForUpdate(scheduleId).orElse(null);
+        WorkSchedule schedule = lockFresh(scheduleId);
         if (schedule == null) return;
         int booked = schedule.getCurrentBookedCount() != null ? schedule.getCurrentBookedCount() : 0;
         schedule.setCurrentBookedCount(Math.max(0, booked - 1));
@@ -469,5 +504,16 @@ public class WorkScheduleService {
             schedule.setStatus("AVAILABLE");
         }
         workScheduleRepository.save(schedule);
+    }
+
+    // Khoá dòng ca làm việc và đọc lại số đã đặt mới nhất từ DB.
+    // Ca thường đã được nạp trong giao dịch (vd. lúc tìm ca đang trực); khi đó truy vấn khoá trả về đúng đối tượng cũ
+    // mà không cập nhật dữ liệu, nên phải refresh để không cộng/trừ trên số đã cũ.
+    private WorkSchedule lockFresh(Long scheduleId) {
+        WorkSchedule schedule = workScheduleRepository.findById(scheduleId).orElse(null);
+        if (schedule != null) {
+            entityManager.refresh(schedule, LockModeType.PESSIMISTIC_WRITE);
+        }
+        return schedule;
     }
 }

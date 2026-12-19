@@ -104,6 +104,12 @@ public class QueueTicket {
     @JoinColumn(name = "examination_room_id")
     private ExaminationRoom examinationRoom;
 
+    // Ca trực mà vé vãng lai (không gắn lịch hẹn) đang chiếm 1 chỗ.
+    // Null với vé đi từ lịch hẹn (lịch hẹn đã giữ chỗ lúc đặt) và với vé đã huỷ (đã trả chỗ).
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "slot_work_schedule_id")
+    private WorkSchedule slotSchedule;
+
     @OneToOne(mappedBy = "queueTicket", fetch = FetchType.LAZY)
     private Appointment appointment;
 
