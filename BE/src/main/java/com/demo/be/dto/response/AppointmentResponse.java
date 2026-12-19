@@ -19,7 +19,7 @@ public class AppointmentResponse {
     private LocalDate appointmentDate;
     private LocalTime estimatedStartTime;
     private String reasonForVisit;
-    private String status; // PENDING, CONFIRMED, CHECKED_IN, COMPLETED, CANCELLED
+    private String status; // PENDING, CONFIRMED, CHECKED_IN, COMPLETED, CANCELLED, NO_SHOW
     private String cancellationReason;
     private LocalDateTime createdAt;
     private LocalDateTime confirmedAt;

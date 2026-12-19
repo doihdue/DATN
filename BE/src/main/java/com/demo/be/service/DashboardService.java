@@ -90,9 +90,12 @@ public class DashboardService {
         }
 
         // 3. Tính toán thời gian chờ trung bình (phút)
-        double avgWaitingMinutes = calculateAverageWaitMinutes(allTickets);
+        // null = chưa có dữ liệu thời gian chờ trong khoảng thời gian này
+        Double avgWaitingMinutes = calculateAverageWaitMinutes(allTickets);
         String waitTimeAssessment;
-        if (avgWaitingMinutes <= 15.0) {
+        if (avgWaitingMinutes == null) {
+            waitTimeAssessment = null;
+        } else if (avgWaitingMinutes <= 15.0) {
             waitTimeAssessment = "EXCELLENT";
         } else if (avgWaitingMinutes <= 30.0) {
             waitTimeAssessment = "NORMAL";
@@ -113,10 +116,22 @@ public class DashboardService {
                 .filter(a -> "COMPLETED".equalsIgnoreCase(a.getStatus()))
                 .count();
 
+        long noShowAppointments = appointments.stream()
+                .filter(a -> "NO_SHOW".equalsIgnoreCase(a.getStatus()))
+                .count();
+        // Mẫu số tỷ lệ quá hẹn: chỉ các lịch đã "đến hạn" và chưa bị huỷ, tức đã biết bệnh nhân
+        // có đến hay không (CHECKED_IN, COMPLETED, NO_SHOW). Lịch huỷ và lịch chưa tới giờ
+        // (PENDING/CONFIRMED) không tính, nếu không tỷ lệ sẽ bị kéo thấp hơn thực tế.
+        long dueAppointments = appointments.stream()
+                .filter(a -> NO_SHOW_DENOMINATOR_STATUSES.contains(
+                        a.getStatus() == null ? "" : a.getStatus().toUpperCase()))
+                .count();
+
         double cancellationRate = 0.0;
         if (totalAppointments > 0) {
             cancellationRate = Math.round(((cancelledAppointments * 100.0) / totalAppointments) * 10.0) / 10.0;
         }
+        double noShowRate = calculateNoShowRate(noShowAppointments, dueAppointments);
 
         // 5. Thống kê từng ngày (Daily Stats) cho Line Chart
         List<DailyStatDto> dailyStats = new ArrayList<>();
@@ -131,7 +146,7 @@ public class DashboardService {
             long dayComp = dayTickets.stream()
                     .filter(t -> "COMPLETED".equalsIgnoreCase(t.getStatus()))
                     .count();
-            double dayWait = calculateAverageWaitMinutes(dayTickets);
+            Double dayWait = calculateAverageWaitMinutes(dayTickets);
 
             dailyStats.add(DailyStatDto.builder()
                     .date(dateCursor)
@@ -146,13 +161,12 @@ public class DashboardService {
 
         // 6. Hiệu suất theo từng phòng khám (Room Stats)
         List<ExaminationRoom> rooms = examinationRoomRepository.findExamRooms();
-        List<WorkSchedule> todaySchedules = workScheduleRepository.findByWorkDate(today);
-        Map<Long, String> roomDoctorMap = new HashMap<>();
-        for (WorkSchedule ws : todaySchedules) {
-            if (ws.getExaminationRoom() != null && ws.getDoctor() != null) {
-                roomDoctorMap.put(ws.getExaminationRoom().getId(), ws.getDoctor().getFullName());
-            }
-        }
+        // Gom các ca trực hôm nay (bỏ ca đã huỷ) theo phòng để xác định bác sĩ đang trực
+        LocalTime nowTime = LocalTime.now();
+        Map<Long, List<WorkSchedule>> roomSchedulesToday = workScheduleRepository.findByWorkDate(today).stream()
+                .filter(ws -> ws.getExaminationRoom() != null && ws.getDoctor() != null)
+                .filter(ws -> !"CANCELLED".equalsIgnoreCase(ws.getStatus()))
+                .collect(Collectors.groupingBy(ws -> ws.getExaminationRoom().getId()));
 
         List<RoomStatDto> roomStats = new ArrayList<>();
         for (ExaminationRoom room : rooms) {
@@ -168,10 +182,21 @@ public class DashboardService {
                     .filter(t -> today.equals(t.getTicketDate()) && "WAITING".equalsIgnoreCase(t.getStatus()))
                     .count();
 
-            double rAvgWait = calculateAverageWaitMinutes(roomTickets);
+            Double rAvgWait = calculateAverageWaitMinutes(roomTickets);
             double utilizationRate = (rTotal > 0) ? Math.round(((rComp * 100.0) / rTotal) * 10.0) / 10.0 : 0.0;
 
-            String activeDoctor = roomDoctorMap.getOrDefault(room.getId(), "Chưa phân công");
+            List<WorkSchedule> schedulesOfRoom = roomSchedulesToday.getOrDefault(room.getId(), List.of());
+            WorkSchedule onDuty = findOnDutySchedule(schedulesOfRoom, nowTime);
+            String activeDoctor;
+            String specialtyName = null;
+            if (onDuty != null) {
+                activeDoctor = onDuty.getDoctor().getFullName();
+                if (onDuty.getDoctor().getSpecialty() != null) {
+                    specialtyName = onDuty.getDoctor().getSpecialty().getName();
+                }
+            } else {
+                activeDoctor = schedulesOfRoom.isEmpty() ? "Chưa phân công" : "Ngoài giờ trực";
+            }
 
             roomStats.add(RoomStatDto.builder()
                     .roomId(room.getId())
@@ -179,7 +204,7 @@ public class DashboardService {
                     .roomName(room.getRoomName())
                     .floor(room.getFloor())
                     .activeDoctorName(activeDoctor)
-                    .specialtyName(room.getRoomName())
+                    .specialtyName(specialtyName)
                     .totalTickets(rTotal)
                     .completedCount(rComp)
                     .waitingCount(rWaiting)
@@ -204,10 +229,20 @@ public class DashboardService {
                 .completedAppointments(completedAppointments)
                 .cancelledAppointments(cancelledAppointments)
                 .cancellationRate(cancellationRate)
+                .noShowAppointments(noShowAppointments)
+                .noShowRate(noShowRate)
+                .dueAppointments(dueAppointments)
                 .statusDistribution(statusDistribution)
                 .dailyStats(dailyStats)
                 .roomStats(roomStats)
                 .build();
+    }
+
+    static final Set<String> NO_SHOW_DENOMINATOR_STATUSES = Set.of("CHECKED_IN", "COMPLETED", "NO_SHOW");
+
+    /** % lịch quá hẹn trên số lịch đã đến hạn; 0 khi chưa có lịch nào đến hạn. */
+    static double calculateNoShowRate(long noShow, long due) {
+        return due > 0 ? round1(noShow * 100.0 / due) : 0.0;
     }
 
     static final int PREDICTION_TOLERANCE_MINUTES = 5;
@@ -244,9 +279,10 @@ public class DashboardService {
         return Math.round(value * 10.0) / 10.0;
     }
 
-    private double calculateAverageWaitMinutes(List<QueueTicket> tickets) {
+    /** Thời gian chờ trung bình (phút); null nếu không có vé nào đo được thời gian chờ. */
+    static Double calculateAverageWaitMinutes(List<QueueTicket> tickets) {
         if (tickets == null || tickets.isEmpty()) {
-            return 0.0;
+            return null;
         }
 
         List<Long> waitDurations = new ArrayList<>();
@@ -254,22 +290,18 @@ public class DashboardService {
             LocalTime checkIn = t.getCheckInTime();
             LocalTime callOrStart = (t.getStartTime() != null) ? t.getStartTime() : t.getCallTime();
 
+            // Chỉ tính vé đã được gọi (có giờ thực tế). Không lấp bằng số ước tính:
+            // trộn dự đoán vào số thực đo sẽ làm chỉ số tự xác nhận mô hình dự đoán.
             if (checkIn != null && callOrStart != null) {
                 long minutes = Duration.between(checkIn, callOrStart).toMinutes();
                 if (minutes >= 0 && minutes <= 360) {
                     waitDurations.add(minutes);
-                    continue;
                 }
-            }
-
-            // Nếu chưa có giờ gọi cụ thể nhưng đã có ước tính thời gian chờ
-            if (t.getEstimatedWaitingMinutes() != null && t.getEstimatedWaitingMinutes() > 0) {
-                waitDurations.add(t.getEstimatedWaitingMinutes().longValue());
             }
         }
 
         if (waitDurations.isEmpty()) {
-            return 15.0; // Giá trị tham chiếu mặc định trung bình ngành y tế nếu chưa có ca kết thúc
+            return null; // Chưa có dữ liệu thời gian chờ
         }
 
         double sum = 0;
@@ -278,6 +310,18 @@ public class DashboardService {
         }
         double avg = sum / waitDurations.size();
         return Math.round(avg * 10.0) / 10.0;
+    }
+
+    /**
+     * Ca trực đang diễn ra tại thời điểm {@code now} (startTime <= now < endTime).
+     * Nếu nhiều ca chồng nhau thì lấy ca bắt đầu muộn nhất (ca vừa nhận phòng).
+     */
+    static WorkSchedule findOnDutySchedule(List<WorkSchedule> schedules, LocalTime now) {
+        return schedules.stream()
+                .filter(ws -> ws.getStartTime() != null && ws.getEndTime() != null)
+                .filter(ws -> !now.isBefore(ws.getStartTime()) && now.isBefore(ws.getEndTime()))
+                .max(Comparator.comparing(WorkSchedule::getStartTime))
+                .orElse(null);
     }
 
     private String getDayOfWeekVietnamese(DayOfWeek dow) {

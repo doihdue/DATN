@@ -1125,8 +1125,10 @@ export class ChatWidgetComponent implements OnDestroy {
       next: reply => this.handleReply(reply),
       error: (err: HttpErrorResponse) => {
         // 400 = lỗi nghiệp vụ (vd. hội thoại quá dài): thử lại không có ích, gợi ý bắt đầu cuộc mới
+        // 429 = gửi quá nhanh: hiện lời nhắc của máy chủ, vẫn cho thử lại sau
         const isBadRequest = err.status === 400;
-        this.errorText.set(isBadRequest && err.error?.message ? err.error.message : 'Không gửi được tin nhắn.');
+        const showServerMessage = isBadRequest || err.status === 429;
+        this.errorText.set(showServerMessage && err.error?.message ? err.error.message : 'Không gửi được tin nhắn.');
         this.canRetry.set(!isBadRequest);
         this.isSending.set(false);
         this.hasError.set(true);

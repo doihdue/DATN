@@ -3,7 +3,7 @@ export interface DailyStat {
   dayOfWeek: string;
   totalTickets: number;
   completedExaminations: number;
-  avgWaitingMinutes: number;
+  avgWaitingMinutes: number | null; // null = chưa có dữ liệu
 }
 
 export interface RoomStat {
@@ -12,11 +12,11 @@ export interface RoomStat {
   roomName: string;
   floor: number;
   activeDoctorName: string;
-  specialtyName: string;
+  specialtyName: string | null; // chuyên khoa của bác sĩ đang trực; null nếu không có ca đang diễn ra
   totalTickets: number;
   completedCount: number;
   waitingCount: number;
-  avgWaitingMinutes: number;
+  avgWaitingMinutes: number | null; // null = chưa có dữ liệu
   utilizationRate: number;
 }
 
@@ -42,8 +42,8 @@ export interface DashboardOverview {
   todayCompleted: number;
 
   // Thời gian chờ trung bình
-  avgWaitingMinutes: number;
-  waitTimeAssessment: 'EXCELLENT' | 'NORMAL' | 'HIGH';
+  avgWaitingMinutes: number | null; // null = chưa có dữ liệu
+  waitTimeAssessment: 'EXCELLENT' | 'NORMAL' | 'HIGH' | null;
   waitPredictionAccuracy?: WaitPredictionAccuracy;
 
   // Lịch hẹn & Huỷ lịch
@@ -52,6 +52,9 @@ export interface DashboardOverview {
   completedAppointments: number;
   cancelledAppointments: number;
   cancellationRate: number; // %
+  noShowAppointments: number;
+  noShowRate: number; // % trên số lịch đã đến hạn
+  dueAppointments: number; // lịch đã đến hạn (đã đến khám hoặc quá hẹn)
 
   // Phân bổ trạng thái
   statusDistribution: Record<string, number>;

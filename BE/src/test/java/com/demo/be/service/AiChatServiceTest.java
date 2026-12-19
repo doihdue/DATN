@@ -144,6 +144,16 @@ class AiChatServiceTest {
     }
 
     @Test
+    void ruleAdvisor_nhanRaDauHieuDotQuyTheoFast() {
+        assertThat(ruleAdvisor.isEmergency("Bố tôi tự nhiên nói ngọng")).isTrue();
+        assertThat(ruleAdvisor.isEmergency("Mẹ tôi nói khó, méo miệng")).isTrue();
+        assertThat(ruleAdvisor.isEmergency("Tôi bị tê nửa người bên trái")).isTrue();
+        assertThat(ruleAdvisor.isEmergency("Ông tôi yếu nửa người")).isTrue();
+        assertThat(ruleAdvisor.isEmergency("Có phải tôi bị đột quỵ không?")).isTrue();
+        assertThat(ruleAdvisor.isEmergency("Đau ở nơi khó chịu lắm")).isFalse();
+    }
+
+    @Test
     void ruleAdvisor_goiYDungChuyenKhoa() {
         String[][] cases = {
                 {"Tôi bị đau họng và sốt nhẹ 2 ngày nay", "Khoa Tai Mũi Họng"},
@@ -190,6 +200,20 @@ class AiChatServiceTest {
 
         assertThat(reply.getSource()).isEqualTo(ChatReplyResponse.SOURCE_FALLBACK);
         assertThat(reply.getSuggestedSpecialties().get(0).getName()).isEqualTo("Khoa Nhi");
+        // Không có AI kiểm tra lại: luôn kèm cảnh báo gọi 115
+        assertThat(reply.getContent()).endsWith(RuleBasedChatAdvisor.FALLBACK_SAFETY_NOTE);
+    }
+
+    @Test
+    void geminiLoi_traLichDuPhong_vanKemCanhBaoAnToan() {
+        when(geminiClient.isConfigured()).thenReturn(false);
+        when(appointmentService.getAvailableSchedules(any(), any(), isNull(), eq(3L)))
+                .thenReturn(List.of(slot(20, LocalDate.now().plusDays(1))));
+
+        ChatReplyResponse reply = ask("Tôi bị đau răng, muốn đặt lịch khám");
+
+        assertThat(reply.getAvailableSchedules()).isNotEmpty();
+        assertThat(reply.getContent()).contains("115");
     }
 
     @Test
@@ -223,7 +247,8 @@ class AiChatServiceTest {
                  "suggestedSpecialties":[{"name":"Khoa Nhi","reason":"x"}]}
                 """));
 
-        ChatReplyResponse reply = ask("Con tôi sốt cao li bì không tỉnh");
+        // Câu lớp luật không bắt được: chỉ Gemini nhận ra cấp cứu
+        ChatReplyResponse reply = ask("Con tôi sốt cao, da nổi chấm đỏ ấn không mất");
 
         assertThat(reply.getIsEmergency()).isTrue();
         assertThat(reply.getSuggestedSpecialties()).isEmpty();

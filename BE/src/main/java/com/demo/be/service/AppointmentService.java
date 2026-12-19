@@ -46,6 +46,8 @@ public class AppointmentService {
     public static final String STATUS_CHECKED_IN = "CHECKED_IN";
     public static final String STATUS_COMPLETED = "COMPLETED";
     public static final String STATUS_CANCELLED = "CANCELLED";
+    // Đã quá hẹn: đặt lịch nhưng không đến check-in trước khi ca khám kết thúc
+    public static final String STATUS_NO_SHOW = "NO_SHOW";
 
     // Các trạng thái đang giữ chỗ trong ca làm việc
     private static final Set<String> SLOT_HOLDING_STATUSES =
@@ -132,9 +134,31 @@ public class AppointmentService {
         return mapToResponse(appointment);
     }
 
-    @Transactional(readOnly = true)
+    /**
+     * Chuyển các lịch hẹn PENDING/CONFIRMED đã qua hết ca khám (bệnh nhân không đến check-in)
+     * sang trạng thái NO_SHOW ("Đã quá hẹn").
+     *
+     * @param patientId chỉ xử lý lịch của bệnh nhân này; null = toàn hệ thống
+     * @return số lịch hẹn đã chuyển trạng thái
+     */
+    @Transactional
+    public int markOverdueAppointmentsAsNoShow(Long patientId) {
+        LocalDateTime now = LocalDateTime.now();
+        List<Appointment> overdue = appointmentRepository.findOverdue(
+                MODIFIABLE_STATUSES, patientId, now.toLocalDate(), now.toLocalTime());
+        if (overdue.isEmpty()) {
+            return 0;
+        }
+        overdue.forEach(a -> a.setStatus(STATUS_NO_SHOW));
+        appointmentRepository.saveAll(overdue);
+        log.info("-> Chuyển {} lịch hẹn sang trạng thái quá hẹn (NO_SHOW)", overdue.size());
+        return overdue.size();
+    }
+
+    @Transactional
     public List<AppointmentResponse> getMyAppointments(Long userId) {
         Patient patient = getPatientOfUser(userId);
+        markOverdueAppointmentsAsNoShow(patient.getId());
         return appointmentRepository.findByPatientIdOrderByAppointmentDateDescEstimatedStartTimeDesc(patient.getId())
                 .stream()
                 .map(this::mapToResponse)
