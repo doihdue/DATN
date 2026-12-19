@@ -1,4 +1,4 @@
-export type AppointmentStatus = 'PENDING' | 'CONFIRMED' | 'CHECKED_IN' | 'COMPLETED' | 'CANCELLED';
+export type AppointmentStatus = 'PENDING' | 'CONFIRMED' | 'CHECKED_IN' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
 
 export interface Appointment {
   id: number;
@@ -48,5 +48,6 @@ export const APPOINTMENT_STATUS_LABELS: Record<AppointmentStatus, string> = {
   CONFIRMED: 'Đã xác nhận',
   CHECKED_IN: 'Đã check-in',
   COMPLETED: 'Đã khám xong',
-  CANCELLED: 'Đã huỷ'
+  CANCELLED: 'Đã huỷ',
+  NO_SHOW: 'Đã quá hẹn'
 };

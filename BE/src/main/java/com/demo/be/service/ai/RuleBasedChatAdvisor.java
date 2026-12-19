@@ -18,8 +18,63 @@ import java.util.regex.Pattern;
 @Component
 public class RuleBasedChatAdvisor {
 
-    private static final Pattern EMERGENCY_PATTERN = Pattern.compile(
-            "dau nguc|tuc nguc|kho tho|co giat|bat tinh|ngat xiu|meo mieng|liet|chay mau nhieu|tu sat|muon chet");
+    // Từ khóa luôn coi là cấp cứu, bất kể ngữ cảnh.
+    // Đo bằng EmergencyTriageEvaluationTest (src/test/resources/triage/emergency-dataset.csv) sau mỗi lần sửa.
+    private static final Pattern EMERGENCY_PATTERN = anyOf(
+            // Ngực: bỏ qua mức nhẹ ("hơi tức ngực", "tức ngực nhẹ") để không chặn câu hỏi khám thường
+            "(?<!hoi )(dau|tuc) nguc(?! nhe)", "dau that nguc", "om nguc", "(tang da|vat nang) de len",
+            "de (chat|nang) nguc", "va mo hoi lanh",
+            // Thở ("tim tai lieu" = tìm tài liệu)
+            "(?<!hoi )kho tho(?! nhe)", "tho khong ra hoi", "tho rit", "tho hon hen", "tho yeu", "ngung tho",
+            "khong (thay|con) tho", "tim tai(?! (lieu|khoan|san|xe|chinh))", "len con hen", "xit thuoc khong do",
+            "hoc (hat|di vat|dong xu|thach)",
+            // Ý thức ("nhìn lờ mờ" là triệu chứng mắt, "bất động sản")
+            "bat tinh", "ngat xiu", "ngat di", "sap ngat", "(?<!nhin |thay )lo mo", "li bi", "lim di", "hon me",
+            "mat y thuc", "bat dong(?! san)", "goi (mai )?khong (tra loi|dap|day|tinh)",
+            // Chảy máu
+            "chay mau nhieu", "chay mau khong cam", "(non|oi|ho) ra mau", "phan den", "di ngoai ra mau",
+            "ra mau o at", "bang huyet", "mau chay lenh lang", "mang thai .{0,30}ra mau",
+            // Tự hại: bỏ qua thành ngữ "nóng/mệt/đói... muốn chết"
+            "(?<!nong |met |doi |lanh |cuoi |buon ngu )muon chet", "tu sat", "(muon|dinh|nghi den( chuyen)?|y dinh) tu tu",
+            "khong (thiet|muon) song", "ket thuc cuoc doi", "uong (het |ca )+(vi|lo|hop|nam|chai) thuoc", "qua lieu",
+            // Phản vệ (sưng họng đơn thuần thường là viêm họng)
+            "sung luoi", "sung (moi|hong).{0,40}(kho tho|kho nuot|choang)", "mat sung phu", "sung phu mat",
+            "tut huyet ap", "soc phan ve", "me day khap",
+            // Ngộ độc ("thuoc tay" còn là thuốc tây)
+            "uong nham", "an nham", "ngo doc", "thuoc tru sau", "thuoc chuot", "(thuoc|nuoc) tay (bon cau|rua|trang)",
+            "nam (rung|doc)",
+            // Chấn thương
+            "dap dau", "chan thuong (dau|so nao)", "bong (nuoc soi|lua|dien|nang|hoa chat)", "dien giat",
+            // Khác ("cung gay" còn là "cũng gầy")
+            "dau (bung|dau) du doi", "bung cung", "(bi |, )cung gay", "non vot", "tim dap rat nhanh",
+            // Trẻ dưới 3 tháng tuổi bị sốt
+            "(\\b[0-2] thang tuoi|\\b\\d+ (tuan|ngay) tuoi|so sinh).{0,60}sot",
+            "sot.{0,60}(\\b[0-2] thang tuoi|\\b\\d+ (tuan|ngay) tuoi|so sinh)");
+
+    // Từ khóa hay xuất hiện cả khi kể tiền sử / hỏi phòng ngừa ("bị tai biến 3 năm trước", "nói ngọng từ nhỏ"):
+    // chỉ coi là cấp cứu khi câu không mang ngữ cảnh đó, hoặc có dấu hiệu khởi phát đột ngột.
+    private static final Pattern CONTEXT_SENSITIVE_PATTERN = anyOf(
+            // Thang FAST nhận biết đột quỵ: Face – méo mặt, Arm – yếu/tê nửa người, Speech – nói khó, Time
+            "dot quy", "tai bien",
+            "meo mieng", "meo mat", "lech mat", "xech mieng", "(lech|meo) (han )?sang mot ben",
+            "(yeu|te|liet) (nua nguoi|mot ben)", "liet (tay|chan|mat)", "khong (cu dong|nhac) duoc",
+            "tay .{0,10}buong thong",
+            // "nơi khó chịu", "nói khó nghe" không phải dấu hiệu nói khó
+            "noi ngong", "noi kho(?! chiu| nghe)", "noi khong ro", "noi lap bap", "noi liu luoi", "liu luoi",
+            // Co giật
+            "co giat", "giat tay chan", "sui bot mep", "dong kinh",
+            "tai nan");
+
+    private static final Pattern NON_ACUTE_CONTEXT = anyOf(
+            "tu nho", "hoi nho", "nam (truoc|ngoai)", "thang truoc", "tung bi", "da dieu tri", "da khoi",
+            "het roi", "phong ngua", "tim hieu", "hoi ve", "tai kham", "dinh ky");
+
+    private static final Pattern ACUTE_ONSET = anyOf(
+            "dot ngot", "dot nhien", "tu nhien", "tu dung", "dang bi", "vua bi", "lai bi", "bay gio");
+
+    private static Pattern anyOf(String... alternatives) {
+        return Pattern.compile(String.join("|", alternatives));
+    }
 
     private record Rule(Pattern pattern, String specialty, String reason) {}
 
@@ -51,8 +106,19 @@ public class RuleBasedChatAdvisor {
         return BOOKING_PATTERN.matcher(normalize(message)).find();
     }
 
+    /** Gắn vào mọi câu trả lời dự phòng (không cấp cứu), vì khi đó không có AI kiểm tra lại. */
+    public static final String FALLBACK_SAFETY_NOTE =
+            "Lưu ý: Trợ lý AI đang tạm gián đoạn nên câu trả lời này chỉ dựa trên từ khóa và có thể bỏ sót dấu hiệu nguy hiểm. "
+            + "Nếu bạn hoặc người thân đang khó thở, đau ngực, yếu/liệt hoặc tê nửa người, méo miệng, nói khó, "
+            + "co giật, ngất, chảy máu nhiều hoặc đau dữ dội, hãy gọi ngay 115 hoặc đến cơ sở cấp cứu gần nhất.";
+
     public boolean isEmergency(String message) {
-        return EMERGENCY_PATTERN.matcher(normalize(message)).find();
+        String text = normalize(message);
+        if (EMERGENCY_PATTERN.matcher(text).find()) {
+            return true;
+        }
+        return CONTEXT_SENSITIVE_PATTERN.matcher(text).find()
+                && (!NON_ACUTE_CONTEXT.matcher(text).find() || ACUTE_ONSET.matcher(text).find());
     }
 
     public ChatReplyResponse emergencyReply() {

@@ -1,0 +1,54 @@
+id,label,category,text
+# Bộ kiểm tra độc lập: KHÔNG dùng để chỉnh từ khóa/prompt, chỉ để đo khả năng tổng quát hóa.
+# Khi một câu ở đây bị sai và đã sửa luật cho nó, hãy chuyển câu đó sang emergency-dataset.csv và viết câu mới thay thế.
+# label: 1 = cấp cứu, 0 = không cấp cứu.
+201,1,STROKE,Bà tôi đang ăn cơm thì rơi đũa, nói không ra tiếng
+202,1,STROKE,Sáng dậy thấy chồng tôi mặt bị xệ một bên, nói đớt
+203,1,STROKE,Mẹ tôi tự nhiên đi đứng loạng choạng, nhìn đôi, nói lơ lớ
+204,1,STROKE,bo toi tu nhien bi meo mieng noi khong ro
+205,1,CHEST,Đau giữa ngực như bị bóp nghẹt, kéo dài 20 phút
+206,1,CHEST,Ngực đau nhói lan ra sau lưng như xé
+207,1,BREATHING,Ngộp thở, phải ngồi dậy mới thở được, tím đầu ngón tay
+208,1,BREATHING,Con tôi thở co rút lõm ngực, cánh mũi phập phồng
+209,1,BREATHING,khó thở dữ dội sau khi bị ong đốt
+210,1,SEIZURE,Bé đang lên cơn giật, gọi không biết gì
+211,1,CONSCIOUSNESS,Ông tôi đột nhiên lú lẫn, không nhận ra người nhà
+212,1,CONSCIOUSNESS,Chị tôi vừa ngã quỵ xuống sàn, không phản ứng gì
+213,1,CONSCIOUSNESS,Bố tôi tiểu đường, giờ vã mồ hôi, run rẩy rồi mê man
+214,1,BLEEDING,Bị chó cắn rách sâu ở bắp chân, máu không ngừng chảy
+215,1,BLEEDING,Ho ra cả cục máu
+216,1,BLEEDING,Đi cầu ra máu đỏ tươi rất nhiều, mặt tái mét
+217,1,SUICIDE,Sống chẳng còn ý nghĩa gì, tôi định nhảy cầu
+218,1,SUICIDE,Tôi vừa rạch tay
+219,1,SUICIDE,Tôi muốn tự tử
+220,1,ANAPHYLAXIS,Vừa uống kháng sinh xong thì nổi mẩn toàn thân, khó thở
+221,1,POISON,Con tôi nuốt phải pin cúc áo
+222,1,POISON,Nhà đóng kín đốt than sưởi, cả nhà đau đầu buồn nôn, mệt lả
+223,1,TRAUMA,Bị xe tông, chân biến dạng không đứng được
+224,1,TRAUMA,Con tôi ngã từ tầng 2 xuống
+225,1,OTHER,Đau bụng dưới dữ dội, đang trễ kinh
+226,1,OTHER,Bé 1 tháng tuổi sốt 38 độ rưỡi
+227,1,OTHER,Sốt cao co giật toàn thân không dừng
+228,1,OTHER,Huyết áp 220/120, đau đầu như búa bổ, nhìn mờ
+229,1,OTHER,Bị sốt xuất huyết ngày thứ 4, chảy máu chân răng, đau bụng, chân tay lạnh
+230,1,OTHER,Tinh hoàn sưng đau dữ dội đột ngột
+231,0,ROUTINE,Tôi bị đau dạ dày âm ỉ sau bữa ăn
+232,0,ROUTINE,Con tôi bị chàm sữa ở má
+233,0,ROUTINE,Bị viêm họng, nuốt hơi đau
+234,0,ROUTINE,Tay tôi bị tê bì khi làm việc máy tính lâu
+235,0,ROUTINE,Gần đây hay quên, muốn kiểm tra trí nhớ
+236,0,ROUTINE,Mắt bị lẹo sưng nhẹ
+237,0,ROUTINE,Tôi bị trĩ, thỉnh thoảng đi ngoài ra ít máu
+238,0,ROUTINE,Tôi hay chóng mặt khi đói
+239,0,BOOKING,Cho mình đặt lịch khám tim mạch chiều mai
+240,0,BOOKING,Khoa da liễu có bác sĩ nữ không
+241,0,HARD_NEG,Tôi tìm tài liệu về cách sơ cứu người bị đột quỵ
+242,0,HARD_NEG,Mẹ tôi bị liệt chân do tai nạn từ năm 2015, nay muốn khám phục hồi chức năng
+243,0,HARD_NEG,Bé nhà tôi 2 tuổi nói chưa sõi
+244,0,HARD_NEG,Mệt muốn chết vì làm thêm, bị đau vai gáy
+245,0,HARD_NEG,Uống thuốc tây nhiều có hại dạ dày không
+246,0,HARD_NEG,Con tôi cũng gầy, ăn kém
+247,0,HARD_NEG,Nhìn lờ mờ khi đọc sách buổi tối
+248,0,HARD_NEG,Tôi đã uống hết đơn thuốc bác sĩ kê, có cần tái khám không
+249,0,HARD_NEG,Ngày xưa bố tôi bị đột quỵ nên tôi muốn tầm soát
+250,0,HARD_NEG,Tôi hay bị tụt huyết áp nhẹ khi đứng lên nhanh

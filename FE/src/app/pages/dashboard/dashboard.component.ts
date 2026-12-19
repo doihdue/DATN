@@ -102,8 +102,12 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
             <div class="kpi-info">
               <span class="kpi-label">THỜI GIAN CHỜ TRUNG BÌNH</span>
               <div class="kpi-value-row">
-                <span class="kpi-value num">{{ data()?.avgWaitingMinutes }}</span>
-                <span class="kpi-unit">phút / người</span>
+                @if (data()?.avgWaitingMinutes != null) {
+                  <span class="kpi-value num">{{ data()?.avgWaitingMinutes }}</span>
+                  <span class="kpi-unit">phút / người</span>
+                } @else {
+                  <span class="kpi-value kpi-value-empty">Chưa có dữ liệu</span>
+                }
               </div>
               <div class="kpi-meta">
                 <span class="badge" [ngClass]="getWaitTimeBadgeClass()">
@@ -129,7 +133,27 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
                 <span class="badge badge-danger">
                   <i class="bi bi-x-circle"></i> {{ data()?.cancelledAppointments }} lịch bị huỷ
                 </span>
-                <span class="meta-note">Tổng: {{ data()?.totalAppointments }} lịch hẹn</span>
+                <span class="meta-note">Trên {{ data()?.dueAppointments ?? 0 }} lịch đã đến hạn</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card: Tỷ Lệ Quá Hẹn (đặt lịch nhưng không đến khám) -->
+          <div class="kpi-card card-amber">
+            <div class="kpi-icon-wrap bg-amber-subtle text-amber">
+              <i class="bi bi-calendar2-minus-fill"></i>
+            </div>
+            <div class="kpi-info">
+              <span class="kpi-label">TỶ LỆ QUÁ HẸN</span>
+              <div class="kpi-value-row">
+                <span class="kpi-value num text-amber">{{ data()?.noShowRate ?? 0 }}%</span>
+                <span class="kpi-unit">không đến khám</span>
+              </div>
+              <div class="kpi-meta">
+                <span class="badge badge-warning">
+                  <i class="bi bi-person-x"></i> {{ data()?.noShowAppointments ?? 0 }} lịch quá hẹn
+                </span>
+                <span class="meta-note">Trên {{ data()?.dueAppointments ?? 0 }} lịch đã đến hạn</span>
               </div>
             </div>
           </div>
@@ -236,7 +260,7 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
                   @for (d of data()?.dailyStats; track d.date) {
                     <div class="bar-column" [class.column-month]="selectedPeriod() === 'MONTH'">
                       <div class="bar-metric-top">
-                        @if (d.avgWaitingMinutes > 0) {
+                        @if (d.avgWaitingMinutes != null) {
                           <span class="wait-pill" title="Chờ TB: {{ d.avgWaitingMinutes }} phút">
                             {{ d.avgWaitingMinutes }}p
                           </span>
@@ -371,6 +395,8 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
                     Thời gian chờ đang cao hơn mức khuyến nghị (>25p). Cần điều phối thêm bác sĩ hoặc tăng tốc khâu tiếp đón tại sảnh.
                   } @else if ((data()?.cancellationRate ?? 0) > 15) {
                     Tỷ lệ huỷ lịch hẹn ở mức cao (>15%). Nên kích hoạt hệ thống nhắc lịch hẹn qua Email/SMS trước 2 tiếng.
+                  } @else if ((data()?.noShowRate ?? 0) > 10) {
+                    Tỷ lệ bệnh nhân đặt lịch nhưng không đến khám ở mức cao (>10%). Nên gọi điện/nhắn tin xác nhận trước ngày khám.
                   } @else {
                     Hiệu suất vận hành phòng khám đang ở trạng thái tốt. Thời gian chờ và tỷ lệ huỷ duy trì trong ngưỡng an toàn.
                   }
@@ -398,7 +424,7 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
                   <tr>
                     <th>Mã &amp; Phòng Khám</th>
                     <th>Vị Trí</th>
-                    <th>Bác Sĩ Phụ Trách</th>
+                    <th>Bác Sĩ Đang Trực</th>
                     <th class="text-center">Tổng Vé Cấp</th>
                     <th class="text-center">Đã Khám Xong</th>
                     <th class="text-center">Đang Chờ Hôm Nay</th>
@@ -421,7 +447,12 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
                       <td>
                         <div class="doc-cell">
                           <i class="bi bi-person-badge text-primary"></i>
-                          <span>{{ r.activeDoctorName }}</span>
+                          <div class="doc-info">
+                            <span>{{ r.activeDoctorName }}</span>
+                            @if (r.specialtyName) {
+                              <span class="doc-specialty">{{ r.specialtyName }}</span>
+                            }
+                          </div>
                         </div>
                       </td>
                       <td class="text-center font-bold">
@@ -438,14 +469,18 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
                         }
                       </td>
                       <td class="text-center">
-                        <span
-                          class="wait-time-tag"
-                          [class.fast]="r.avgWaitingMinutes <= 15"
-                          [class.medium]="r.avgWaitingMinutes > 15 && r.avgWaitingMinutes <= 30"
-                          [class.slow]="r.avgWaitingMinutes > 30"
-                        >
-                          {{ r.avgWaitingMinutes }} phút
-                        </span>
+                        @if (r.avgWaitingMinutes != null) {
+                          <span
+                            class="wait-time-tag"
+                            [class.fast]="r.avgWaitingMinutes <= 15"
+                            [class.medium]="r.avgWaitingMinutes > 15 && r.avgWaitingMinutes <= 30"
+                            [class.slow]="r.avgWaitingMinutes > 30"
+                          >
+                            {{ r.avgWaitingMinutes }} phút
+                          </span>
+                        } @else {
+                          <span class="wait-time-tag no-data">Chưa có dữ liệu</span>
+                        }
                       </td>
                       <td>
                         <div class="utilization-cell">
@@ -582,9 +617,21 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
     /* KPI Cards Grid */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 1.25rem;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 1rem;
       margin-bottom: 1.75rem;
+    }
+
+    @media (max-width: 1280px) {
+      .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 860px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 540px) {
+      .kpi-grid { grid-template-columns: 1fr; }
     }
 
     .kpi-card {
@@ -592,10 +639,11 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
       border-radius: var(--radius-md);
       border: 1px solid var(--border-color);
       box-shadow: var(--shadow-sm);
-      padding: 1.25rem;
+      padding: 1.1rem 1rem;
       display: flex;
       align-items: flex-start;
-      gap: 1.15rem;
+      gap: 0.85rem;
+      min-width: 0;
       transition: transform 0.15s ease, box-shadow 0.15s ease;
     }
 
@@ -605,13 +653,13 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
     }
 
     .kpi-icon-wrap {
-      width: 52px;
-      height: 52px;
+      width: 44px;
+      height: 44px;
       border-radius: var(--radius-sm);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 1.6rem;
+      font-size: 1.35rem;
       flex-shrink: 0;
     }
 
@@ -628,35 +676,48 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
     .text-rose { color: #e11d48; }
 
     .bg-purple-subtle { background: #ede9fe; }
+
+    .bg-neutral-subtle { background: var(--bg-subtle); }
+    .text-neutral { color: var(--text-muted); }
     .text-purple { color: #7c3aed; }
 
     .kpi-info {
       flex: 1;
+      min-width: 0;
       display: flex;
       flex-direction: column;
     }
 
     .kpi-label {
-      font-size: 0.75rem;
+      font-size: 0.7rem;
       font-weight: 800;
       color: var(--text-muted);
-      letter-spacing: 0.05em;
+      letter-spacing: 0.04em;
       margin-bottom: 0.25rem;
     }
 
     .kpi-value-row {
       display: flex;
       align-items: baseline;
-      gap: 0.4rem;
+      flex-wrap: wrap;
+      gap: 0.15rem 0.4rem;
       margin-bottom: 0.5rem;
     }
 
     .kpi-value {
-      font-size: 2rem;
+      font-size: 1.75rem;
       font-weight: 900;
       color: var(--text-main);
       line-height: 1;
       letter-spacing: -0.02em;
+    }
+
+    .kpi-value-empty {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      letter-spacing: 0;
+      line-height: 1.6;
     }
 
     .kpi-unit {
@@ -1053,6 +1114,9 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
       color: var(--text-main);
     }
 
+    .doc-info { display: flex; flex-direction: column; line-height: 1.3; }
+    .doc-specialty { font-size: 0.75rem; color: var(--text-muted); }
+
     .wait-time-tag {
       font-size: 0.8rem;
       font-weight: 800;
@@ -1070,6 +1134,13 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
       background: #fef3c7;
       color: #b45309;
       border: 1px solid #fde68a;
+    }
+
+    .wait-time-tag.no-data {
+      background: var(--bg-subtle);
+      color: var(--text-muted);
+      border: 1px solid var(--border-color);
+      font-weight: 600;
     }
 
     .wait-time-tag.slow {
@@ -1283,28 +1354,32 @@ export class DashboardComponent implements OnInit {
 
   // Helper methods for metrics
   getWaitTimeCardClass(): string {
-    const val = this.data()?.avgWaitingMinutes ?? 0;
+    const val = this.data()?.avgWaitingMinutes;
+    if (val == null) return 'card-neutral';
     if (val <= 15) return 'card-emerald';
     if (val <= 30) return 'card-amber';
     return 'card-rose';
   }
 
   getWaitTimeIconClass(): string {
-    const val = this.data()?.avgWaitingMinutes ?? 0;
+    const val = this.data()?.avgWaitingMinutes;
+    if (val == null) return 'bg-neutral-subtle text-neutral';
     if (val <= 15) return 'bg-emerald-subtle text-emerald';
     if (val <= 30) return 'bg-amber-subtle text-amber';
     return 'bg-rose-subtle text-rose';
   }
 
   getWaitTimeBadgeClass(): string {
-    const val = this.data()?.avgWaitingMinutes ?? 0;
+    const val = this.data()?.avgWaitingMinutes;
+    if (val == null) return 'badge-skipped';
     if (val <= 15) return 'badge-success';
     if (val <= 30) return 'badge-warning';
     return 'badge-danger';
   }
 
   getWaitTimeBadgeIcon(): string {
-    const val = this.data()?.avgWaitingMinutes ?? 0;
+    const val = this.data()?.avgWaitingMinutes;
+    if (val == null) return 'bi-dash-circle';
     if (val <= 15) return 'bi-lightning-charge-fill';
     if (val <= 30) return 'bi-check-circle-fill';
     return 'bi-exclamation-triangle-fill';
@@ -1324,7 +1399,8 @@ export class DashboardComponent implements OnInit {
   }
 
   getWaitTimeAssessmentText(): string {
-    const val = this.data()?.avgWaitingMinutes ?? 0;
+    const val = this.data()?.avgWaitingMinutes;
+    if (val == null) return 'Chưa có lượt chờ';
     if (val <= 15) return 'Tối ưu nhanh (≤15p)';
     if (val <= 30) return 'Chuẩn y tế (15-30p)';
     return 'Cần giảm tải (>30p)';
