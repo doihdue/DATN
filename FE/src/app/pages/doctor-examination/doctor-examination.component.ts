@@ -546,6 +546,11 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
   @HostListener('document:keydown.escape')
   onEscapeKey(): void {
     this.showMedicineDropdown.set(false);
+    if (this.showLabPrintModal()) {
+      this.closeLabPrintModal();
+    } else if (this.showPrintModal()) {
+      this.finishAndReturnToQueue();
+    }
   }
 
   selectMedicine(med: Medicine): void {
@@ -1006,6 +1011,19 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
         this.labOrders.set([]);
       }
     });
+  }
+
+  // Đóng phiếu chỉ định nhưng ở lại hồ sơ bệnh nhân: tải lại hồ sơ để thấy các chỉ định vừa gửi.
+  // Bỏ chọn dịch vụ để bác sĩ không vô tình gửi trùng chỉ định lần nữa.
+  closeLabPrintModal(): void {
+    this.showLabPrintModal.set(false);
+    this.lastSentLabRecord.set(null);
+    this.selectedLabServices.set([]);
+    const ticket = this.currentTicket();
+    if (ticket) {
+      this.currentTicket.set({ ...ticket, status: 'WAITING_FOR_RESULTS' });
+      this.loadExistingRecord(ticket.id);
+    }
   }
 
   closeLabPrintModalAndClear(): void {

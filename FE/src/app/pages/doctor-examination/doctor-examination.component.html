@@ -1005,6 +1005,9 @@
             <button type="button" class="btn btn-outline btn-return-queue" (click)="finishAndReturnToQueue()">
               <i class="bi bi-arrow-right"></i> Tiếp Tục Gọi Số Mới
             </button>
+            <button type="button" class="modal-x-btn" (click)="finishAndReturnToQueue()" title="Đóng (Esc)" aria-label="Đóng">
+              <i class="bi bi-x-lg"></i>
+            </button>
           </div>
         </div>
 
@@ -1237,6 +1240,9 @@
             </button>
             <button type="button" class="btn btn-outline btn-return-queue" (click)="closeLabPrintModalAndClear()">
               <i class="bi bi-arrow-right"></i> Gọi bệnh nhân tiếp theo
+            </button>
+            <button type="button" class="modal-x-btn" (click)="closeLabPrintModal()" title="Đóng (Esc)" aria-label="Đóng">
+              <i class="bi bi-x-lg"></i>
             </button>
           </div>
         </div>
