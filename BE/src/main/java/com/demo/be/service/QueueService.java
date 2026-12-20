@@ -6,6 +6,7 @@ import com.demo.be.dto.response.*;
 import com.demo.be.exception.BadRequestException;
 import com.demo.be.exception.ResourceNotFoundException;
 import com.demo.be.model.*;
+import com.demo.be.realtime.RealtimeBroadcast;
 import com.demo.be.repository.*;
 import com.demo.be.security.AccessGuard;
 import com.demo.be.service.WorkScheduleService;
@@ -1005,34 +1006,10 @@ public class QueueService {
         }
     }
 
+    // Gửi sự kiện sau khi commit tới kênh toàn phòng khám (TV sảnh chờ) và kênh của phòng (bác sĩ, lễ tân);
+    // tên bệnh nhân đã được che vì các kênh này công khai
     private void broadcastQueueEvent(String eventType, QueueTicket ticket, String message) {
-        try {
-            ExaminationRoom room = ticket.getExaminationRoom();
-            Doctor doc = ticket.getDoctor();
-
-            QueueEventMessage event = QueueEventMessage.builder()
-                    .eventType(eventType)
-                    .ticketId(ticket.getId())
-                    .ticketNumber(ticket.getTicketNumber())
-                    .patientName(ticket.getPatientName())
-                    .roomId(room != null ? room.getId() : null)
-                    .roomNumber(room != null ? room.getRoomNumber() : null)
-                    .doctorName(doc != null ? doc.getFullName() : null)
-                    .status(ticket.getStatus())
-                    .priorityScore(ticket.getPriorityScore())
-                    .message(message)
-                    .build();
-
-            // Broadcast toàn phòng khám (cho TV sảnh chờ)
-            messagingTemplate.convertAndSend("/topic/queue/clinic", event);
-
-            // Broadcast riêng cho phòng khám (cho lễ tân và bác sĩ của phòng đó)
-            if (room != null) {
-                messagingTemplate.convertAndSend("/topic/queue/room/" + room.getId(), event);
-            }
-        } catch (Exception e) {
-            log.error("Lỗi khi gửi WebSocket message: {}", e.getMessage());
-        }
+        RealtimeBroadcast.ticketEvent(messagingTemplate, eventType, ticket, message);
     }
 
     // Nhân viên y tế và chính chủ phiếu (bệnh nhân đã đăng nhập) thấy đủ họ tên; người khác chỉ thấy tên đã che
@@ -1050,20 +1027,9 @@ public class QueueService {
         return owner != null && owner.getUser() != null && auth.getName().equals(owner.getUser().getUsername());
     }
 
+    // Ẩn tên đệm để bảo mật thông tin trên TV công cộng: "Nguyễn Văn Hùng" -> "Nguyễn V. Hùng"
     private String maskName(String name) {
-        if (name == null || name.isBlank()) return "";
-        String[] parts = name.trim().split("\\s+");
-        if (parts.length == 1) return parts[0];
-        // Ẩn tên đệm để bảo mật thông tin trên TV công cộng: "Nguyễn Văn Hùng" -> "Nguyễn V. Hùng"
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < parts.length; i++) {
-            if (i == 0 || i == parts.length - 1) {
-                sb.append(parts[i]).append(" ");
-            } else {
-                sb.append(parts[i].charAt(0)).append(". ");
-            }
-        }
-        return sb.toString().trim();
+        return RealtimeBroadcast.maskName(name);
     }
 
     /**

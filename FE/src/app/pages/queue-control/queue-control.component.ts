@@ -1,5 +1,7 @@
 import { Component, OnInit, OnDestroy, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { Subscription, debounceTime, filter } from 'rxjs';
+import { RealtimeService, REALTIME_TOPICS, QueueEvent, LabEvent } from '../../services/realtime.service';
 import { FormsModule } from '@angular/forms';
 import { QueueService } from '../../services/queue.service';
 import { ScheduleService } from '../../services/schedule.service';
@@ -1648,6 +1650,20 @@ import { RouterLink } from '@angular/router';
   `]
 })
 export class QueueControlComponent implements OnInit, OnDestroy {
+  // Cập nhật thời gian thực qua WebSocket; polling chỉ chạy dự phòng (khi mất kết nối, hoặc tối đa 30 giây/lần)
+  private readonly realtime = inject(RealtimeService);
+  private readonly realtimeSubs: Subscription[] = [];
+  private lastRealtimeSync = 0;
+
+  private shouldPollFallback(): boolean {
+    if (this.realtime.connected() && Date.now() - this.lastRealtimeSync < 30000) {
+      return false;
+    }
+    this.lastRealtimeSync = Date.now();
+    return true;
+  }
+
+
   private readonly queueService = inject(QueueService);
   private readonly scheduleService = inject(ScheduleService);
   readonly authService = inject(AuthService);
@@ -1732,8 +1748,19 @@ export class QueueControlComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.loadRooms();
+    // Mọi thay đổi trạng thái vé (cấp số, gọi số, có kết quả CLS, hoàn tất...) cập nhật ngay qua WebSocket
+    this.realtimeSubs.push(this.realtime.watch<QueueEvent>(REALTIME_TOPICS.clinic)
+      .pipe(debounceTime(200))
+      .subscribe(() => {
+        if (this.selectedRoomId()) {
+          this.lastRealtimeSync = Date.now();
+          this.fetchOverview(false);
+          this.loadDisplayBoardCounts();
+        }
+      }));
+    // Polling dự phòng (3 giây khi mất kết nối WebSocket)
     this.pollingTimer = setInterval(() => {
-      if (this.selectedRoomId()) {
+      if (this.selectedRoomId() && this.shouldPollFallback()) {
         this.fetchOverview(false);
         this.loadDisplayBoardCounts();
       }
@@ -1744,6 +1771,7 @@ export class QueueControlComponent implements OnInit, OnDestroy {
     if (this.pollingTimer) {
       clearInterval(this.pollingTimer);
     }
+    this.realtimeSubs.forEach(s => s.unsubscribe());
   }
 
   loadRooms(): void {
