@@ -966,6 +966,8 @@ public class QueueService {
                 .toList();
 
         int limit = Math.min(waiting.size(), TURN_REMINDER_AHEAD_THRESHOLD + 1);
+        // Chỉ dự báo khi thật sự có vé cần báo (tránh truy vấn thừa mỗi lần hàng đợi thay đổi)
+        WaitTimeEstimator.RoomForecast forecast = null;
         for (int aheadCount = 0; aheadCount < limit; aheadCount++) {
             QueueTicket ticket = waiting.get(aheadCount);
             if (Boolean.TRUE.equals(ticket.getTurnReminderSent())) continue;
@@ -976,6 +978,12 @@ public class QueueService {
 
             ticket.setTurnReminderSent(true);
             queueTicketRepository.save(ticket);
+
+            if (forecast == null) {
+                forecast = waitTimeEstimator.forecastRoom(roomId);
+            }
+            Optional<WaitTimeEstimator.TicketForecast> ticketForecast =
+                    forecast != null ? forecast.forTicket(ticket) : Optional.empty();
 
             ExaminationRoom room = ticket.getExaminationRoom();
             Doctor doc = ticket.getDoctor();
@@ -989,6 +997,8 @@ public class QueueService {
                     .floor(room != null ? room.getFloor() : null)
                     .doctorName(doc != null ? doc.getFullName() : null)
                     .aheadCount(aheadCount)
+                    .estimatedWaitMinutes(ticketForecast.map(WaitTimeEstimator.TicketForecast::waitMinutes).orElse(null))
+                    .expectedCallTime(ticketForecast.map(WaitTimeEstimator.TicketForecast::expectedCallTime).orElse(null))
                     .build());
             log.info("-> Đã lên lịch email báo sắp đến lượt cho vé {} (còn {} người phía trước)",
                     ticket.getTicketNumber(), aheadCount);

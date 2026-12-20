@@ -518,6 +518,24 @@ class QueueServiceCallingTest {
     }
 
     @Test
+    void notifyApproachingTurns_includesWaitForecastInEmail() {
+        QueueTicket t0 = waitingTicketWithEmail(1L, "P101-001", "a@test.vn");
+        when(queueTicketRepository.findRoomQueueByStatus(LocalDate.now(), room.getId(), "WAITING"))
+                .thenReturn(List.of(t0));
+        LocalTime expected = LocalTime.of(9, 45);
+        when(waitTimeEstimator.forecastRoom(room.getId())).thenReturn(new WaitTimeEstimator.RoomForecast(
+                java.util.Map.of(1L, new WaitTimeEstimator.TicketForecast(0, 12, expected, 0)), 27, 15, 0));
+
+        service.notifyApproachingTurns(LocalDate.now(), room.getId());
+
+        org.mockito.ArgumentCaptor<com.demo.be.email.event.QueueTurnApproachingEvent> captor =
+                org.mockito.ArgumentCaptor.forClass(com.demo.be.email.event.QueueTurnApproachingEvent.class);
+        verify(eventPublisher).publishEvent(captor.capture());
+        assertThat(captor.getValue().getEstimatedWaitMinutes()).isEqualTo(12);
+        assertThat(captor.getValue().getExpectedCallTime()).isEqualTo(expected);
+    }
+
+    @Test
     void notifyApproachingTurns_alreadyNotified_doesNotSendAgain() {
         QueueTicket t0 = waitingTicketWithEmail(1L, "P101-001", "a@test.vn");
         t0.setTurnReminderSent(true);

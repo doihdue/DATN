@@ -164,10 +164,16 @@ public class EmailEventListener {
         vars.put("roomName", event.getRoomName());
         vars.put("floor", event.getFloor());
         vars.put("doctorName", event.getDoctorName() != null ? event.getDoctorName() : "Bác sĩ phụ trách");
+        Integer waitMinutes = event.getEstimatedWaitMinutes();
+        vars.put("estimatedWait", waitMinutes == null ? null
+                : waitMinutes < 1 ? "Có thể được gọi ngay" : "Khoảng " + waitMinutes + " phút nữa");
+        vars.put("expectedCallTime", event.getExpectedCallTime() != null
+                ? event.getExpectedCallTime().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) : null);
 
         String subject = event.getAheadCount() == 0
                 ? "[SmartClinic] Số " + event.getTicketNumber() + " - Quý khách là người tiếp theo, vui lòng đến phòng khám"
-                : "[SmartClinic] Số " + event.getTicketNumber() + " - Sắp đến lượt khám (còn " + event.getAheadCount() + " người)";
+                : "[SmartClinic] Số " + event.getTicketNumber() + " - Sắp đến lượt khám (còn " + event.getAheadCount() + " người"
+                        + (vars.get("expectedCallTime") != null ? ", dự kiến " + vars.get("expectedCallTime") : "") + ")";
         emailService.sendHtmlMail(event.getToEmail(), subject, "queue-turn-approaching", vars);
     }
 
