@@ -2628,3 +2628,32 @@ $calm-text: #1f2937;
   border-color: $calm-border;
   font-weight: 500;
 }
+
+// Nút đóng (×) trên thanh thao tác của phiếu in
+.modal-x-btn {
+  width: 38px;
+  height: 38px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #64748b;
+  font-size: 1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  transition: background-color 0.15s, color 0.15s;
+
+  &:hover {
+    background: #f1f5f9;
+    color: #0f172a;
+  }
+}
+
+// Chừa chỗ cho nút đóng ở góc phải thanh thao tác
+.modal-actions-bar {
+  padding-right: 4.5rem;
+}
