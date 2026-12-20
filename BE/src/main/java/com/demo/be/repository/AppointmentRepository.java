@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -24,6 +25,9 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
 
     List<Appointment> findByAppointmentDateAndStatusIn(LocalDate date, Collection<String> statuses);
 
+    // Lịch hẹn trong ngày của một bệnh nhân (dùng khi bệnh nhân tự lấy số online cho bản thân)
+    List<Appointment> findByPatientIdAndAppointmentDateAndStatusIn(Long patientId, LocalDate date, Collection<String> statuses);
+
     // Một bệnh nhân chỉ được giữ 1 lịch hẹn còn hiệu lực với cùng bác sĩ trong cùng ngày
     @Query("SELECT COUNT(a) > 0 FROM Appointment a " +
            "WHERE a.patient.id = :patientId " +
@@ -37,6 +41,20 @@ public interface AppointmentRepository extends JpaRepository<Appointment, Long> 
             @Param("date") LocalDate date,
             @Param("statuses") Collection<String> statuses,
             @Param("excludeId") Long excludeId
+    );
+
+    // Lịch hẹn vẫn đang chờ/đã xác nhận nhưng đã qua hết ca khám mà bệnh nhân không đến check-in
+    @Query("SELECT a FROM Appointment a " +
+           "LEFT JOIN a.workSchedule ws " +
+           "WHERE a.status IN :statuses " +
+           "AND (:patientId IS NULL OR a.patient.id = :patientId) " +
+           "AND (a.appointmentDate < :today " +
+           "     OR (a.appointmentDate = :today AND ws.endTime IS NOT NULL AND ws.endTime <= :now))")
+    List<Appointment> findOverdue(
+            @Param("statuses") Collection<String> statuses,
+            @Param("patientId") Long patientId,
+            @Param("today") LocalDate today,
+            @Param("now") LocalTime now
     );
 
     @Query("SELECT a FROM Appointment a " +

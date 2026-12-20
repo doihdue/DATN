@@ -17,6 +17,6 @@ public class RoomStatDto {
     private long totalTickets;
     private long completedCount;
     private long waitingCount;
-    private double avgWaitingMinutes;
+    private Double avgWaitingMinutes; // null = chưa có dữ liệu
     private double utilizationRate; // % tỉ lệ hoàn thành / tổng vé
 }

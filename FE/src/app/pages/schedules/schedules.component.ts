@@ -2375,17 +2375,23 @@ export class SchedulesComponent implements OnInit {
       .pipe(map(res => (res.data || []).map(fromSchedule)));
   }
 
+  private monthReqSeq = 0;
+  private weekReqSeq = 0;
+  private listReqSeq = 0;
+
   loadMonth(): void {
     const kind = this.kind();
+    const reqId = ++this.monthReqSeq;
     this.monthLoading.set(true);
     const first = new Date(this.monthStart() + 'T00:00:00');
     this.fetchEntries(this.monthStart(), toIsoDate(lastOfMonth(first))).subscribe({
       next: entries => {
-        if (kind !== this.kind()) return;
+        if (reqId !== this.monthReqSeq || kind !== this.kind()) return;
         this.monthSchedules.set(entries);
         this.monthLoading.set(false);
       },
       error: err => {
+        if (reqId !== this.monthReqSeq) return;
         this.showAlert(err.error?.message || 'Không thể tải lịch tháng', 'danger');
         this.monthLoading.set(false);
       }
@@ -2500,15 +2506,17 @@ export class SchedulesComponent implements OnInit {
 
   loadWeek(): void {
     const kind = this.kind();
+    const reqId = ++this.weekReqSeq;
     this.weekLoading.set(true);
     const days = this.weekDays();
     this.fetchEntries(days[0].iso, days[6].iso).subscribe({
       next: entries => {
-        if (kind !== this.kind()) return;
+        if (reqId !== this.weekReqSeq || kind !== this.kind()) return;
         this.weekSchedules.set(entries);
         this.weekLoading.set(false);
       },
       error: err => {
+        if (reqId !== this.weekReqSeq) return;
         this.showAlert(err.error?.message || 'Không thể tải bảng phân ca', 'danger');
         this.weekLoading.set(false);
       }
@@ -2712,6 +2720,7 @@ export class SchedulesComponent implements OnInit {
 
   loadSchedules(): void {
     const kind = this.kind();
+    const reqId = ++this.listReqSeq;
     this.loading.set(true);
     const start = this.filterStartDate || undefined;
     const end = this.filterEndDate || undefined;
@@ -2725,12 +2734,13 @@ export class SchedulesComponent implements OnInit {
     }
     request$.subscribe({
       next: entries => {
-        if (kind !== this.kind()) return;
+        if (reqId !== this.listReqSeq || kind !== this.kind()) return;
         this.schedules.set(entries);
         this.currentPage.set(1);
         this.loading.set(false);
       },
       error: err => {
+        if (reqId !== this.listReqSeq) return;
         this.showAlert(err.error?.message || 'Không thể tải danh sách ca làm việc', 'danger');
         this.loading.set(false);
       }

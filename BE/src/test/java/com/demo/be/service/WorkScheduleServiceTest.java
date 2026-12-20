@@ -14,7 +14,7 @@ import com.demo.be.repository.DoctorRepository;
 import com.demo.be.repository.ExaminationRoomRepository;
 import com.demo.be.repository.UserRepository;
 import com.demo.be.repository.WorkScheduleRepository;
-import com.demo.be.service.impl.WorkScheduleServiceImpl;
+import com.demo.be.service.WorkScheduleService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -42,9 +42,10 @@ class WorkScheduleServiceTest {
     @Mock private AppointmentRepository appointmentRepository;
     @Mock private UserRepository userRepository;
     @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
+    @Mock private jakarta.persistence.EntityManager entityManager;
 
     @InjectMocks
-    private WorkScheduleServiceImpl service;
+    private WorkScheduleService service;
 
     private Doctor doctor;
     private ExaminationRoom room;
@@ -205,7 +206,7 @@ class WorkScheduleServiceTest {
         Appointment app1 = Appointment.builder().id(1L).status("CONFIRMED").build();
         Appointment app2 = Appointment.builder().id(2L).status("PENDING").build();
 
-        when(workScheduleRepository.findById(200L)).thenReturn(Optional.of(schedule));
+        when(workScheduleRepository.findByIdForUpdate(200L)).thenReturn(Optional.of(schedule));
         when(appointmentRepository.findByWorkScheduleIdAndStatusIn(eq(200L), anyList()))
                 .thenReturn(List.of(app1, app2));
         when(workScheduleRepository.save(any(WorkSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -231,5 +232,62 @@ class WorkScheduleServiceTest {
         assertThatThrownBy(() -> service.deleteSchedule(201L))
                 .isInstanceOf(BadRequestException.class)
                 .hasMessageContaining("đã có 3 bệnh nhân đặt lịch");
+    }
+
+    // ===== Khách vãng lai chiếm chỗ của ca =====
+
+    private WorkSchedule shiftWith(long id, int booked, int max, String status) {
+        WorkSchedule ws = WorkSchedule.builder().id(id).doctor(doctor).examinationRoom(room)
+                .workDate(LocalDate.now()).startTime(LocalTime.of(8, 0)).endTime(LocalTime.of(12, 0))
+                .maxPatients(max).currentBookedCount(booked).status(status).build();
+        when(workScheduleRepository.findById(id)).thenReturn(Optional.of(ws));
+        return ws;
+    }
+
+    @Test
+    void occupySlot_lastSlot_marksShiftFull_andRefreshesWithLock() {
+        WorkSchedule ws = shiftWith(300L, 29, 30, "AVAILABLE");
+        when(workScheduleRepository.save(ws)).thenReturn(ws);
+
+        service.occupySlot(300L);
+
+        assertThat(ws.getCurrentBookedCount()).isEqualTo(30);
+        assertThat(ws.getStatus()).isEqualTo("FULL");
+        verify(entityManager).refresh(ws, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+    }
+
+    @Test
+    void occupySlot_shiftAlreadyFull_stillCountsWalkIn() {
+        WorkSchedule ws = shiftWith(301L, 30, 30, "FULL");
+        when(workScheduleRepository.save(ws)).thenReturn(ws);
+
+        service.occupySlot(301L);
+
+        assertThat(ws.getCurrentBookedCount()).isEqualTo(31);
+        assertThat(ws.getStatus()).isEqualTo("FULL");
+    }
+
+    @Test
+    void releaseSlot_belowMax_reopensShift() {
+        WorkSchedule ws = shiftWith(302L, 30, 30, "FULL");
+
+        service.releaseSlot(302L);
+
+        assertThat(ws.getCurrentBookedCount()).isEqualTo(29);
+        assertThat(ws.getStatus()).isEqualTo("AVAILABLE");
+    }
+
+    @Test
+    void moveSlot_movesOneSlotBetweenShifts() {
+        WorkSchedule from = shiftWith(303L, 5, 30, "AVAILABLE");
+        WorkSchedule to = shiftWith(304L, 29, 30, "AVAILABLE");
+        when(workScheduleRepository.save(any(WorkSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        WorkSchedule result = service.moveSlot(303L, 304L);
+
+        assertThat(result).isSameAs(to);
+        assertThat(from.getCurrentBookedCount()).isEqualTo(4);
+        assertThat(to.getCurrentBookedCount()).isEqualTo(30);
+        assertThat(to.getStatus()).isEqualTo("FULL");
     }
 }

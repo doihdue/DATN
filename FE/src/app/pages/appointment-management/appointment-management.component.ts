@@ -236,6 +236,7 @@ import { toIsoDate } from '../../utils/date.utils';
     .pill-checked_in { background: var(--info-bg); color: var(--info-text); border-color: var(--info-border); }
     .pill-completed { background: var(--teal-50); color: var(--teal-700); border-color: var(--teal-100); }
     .pill-cancelled { background: var(--bg-subtle); color: var(--text-muted); border-color: var(--border-color); }
+    .pill-no_show { background: var(--danger-bg); color: var(--danger-text); border-color: var(--danger-border); }
 
     .ticket-result { text-align: center; }
     .ticket-result > i { font-size: 2.5rem; color: var(--primary-600); }

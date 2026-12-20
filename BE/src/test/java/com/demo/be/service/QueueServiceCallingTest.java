@@ -4,7 +4,7 @@ import com.demo.be.dto.response.QueueTicketResponse;
 import com.demo.be.exception.BadRequestException;
 import com.demo.be.model.*;
 import com.demo.be.repository.*;
-import com.demo.be.service.impl.QueueServiceImpl;
+import com.demo.be.service.QueueService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,11 +36,17 @@ class QueueServiceCallingTest {
     @Mock private DoctorRepository doctorRepository;
     @Mock private PatientRepository patientRepository;
     @Mock private UserRepository userRepository;
-    @Mock private WorkScheduleRepository workScheduleRepository;
+    @Mock private WorkScheduleService workScheduleService;
+    @Mock private AppointmentRepository appointmentRepository;
     @Mock private SimpMessagingTemplate messagingTemplate;
 
+    @Mock private com.demo.be.security.AccessGuard accessGuard;
+    @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
+    // Dự đoán thời gian chờ có test riêng (WaitTimeEstimatorTest); ở đây chỉ cần trả về kết quả rỗng
+    @Mock(answer = org.mockito.Answers.RETURNS_MOCKS) private WaitTimeEstimator waitTimeEstimator;
+
     @InjectMocks
-    private QueueServiceImpl service;
+    private QueueService service;
 
     private ExaminationRoom room;
     private Doctor doctor;
@@ -97,8 +103,8 @@ class QueueServiceCallingTest {
                 .endTime(LocalTime.of(12, 0))
                 .status("AVAILABLE")
                 .build();
-        when(workScheduleRepository.findByExaminationRoomIdAndWorkDate(eq(roomId), eq(LocalDate.now())))
-                .thenReturn(List.of(shift));
+        when(workScheduleService.isDoctorOnDutyInRoom(eq(doctor.getId()), eq(roomId), eq(LocalDate.now())))
+                .thenReturn(true);
     }
 
     @Test
@@ -162,8 +168,8 @@ class QueueServiceCallingTest {
         mockCurrentDoctor();
         when(examinationRoomRepository.findById(room.getId())).thenReturn(Optional.of(room));
         // Phòng không có ca trực của bác sĩ này
-        when(workScheduleRepository.findByExaminationRoomIdAndWorkDate(eq(room.getId()), eq(LocalDate.now())))
-                .thenReturn(Collections.emptyList());
+        when(workScheduleService.isDoctorOnDutyInRoom(eq(doctor.getId()), eq(room.getId()), eq(LocalDate.now())))
+                .thenReturn(false);
 
         assertThatThrownBy(() -> service.callNext(room.getId()))
                 .isInstanceOf(BadRequestException.class)
@@ -308,8 +314,8 @@ class QueueServiceCallingTest {
 
         when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
         when(examinationRoomRepository.findById(2L)).thenReturn(Optional.of(targetRoom));
-        when(workScheduleRepository.findByExaminationRoomIdAndWorkDate(eq(2L), any(LocalDate.class)))
-                .thenReturn(List.of(targetShift));
+        when(workScheduleService.findOnDutySchedule(eq(2L), any(LocalDate.class), any(LocalTime.class)))
+                .thenReturn(Optional.of(targetShift));
         when(queueTicketRepository.save(any(QueueTicket.class))).thenAnswer(inv -> inv.getArgument(0));
 
         QueueTicketResponse res = service.transferTicket(100L, 2L, "Phòng 101 quá tải");
@@ -318,5 +324,257 @@ class QueueServiceCallingTest {
         assertThat(res.getStatus()).isEqualTo("WAITING");
         verify(queueTicketRepository).save(waitingTicket);
     }
-}
 
+    @Test
+    void startExamination_wrongStatus_throwsBadRequestException() {
+        mockCurrentDoctor();
+        mockDoctorOnDuty(room.getId());
+
+        waitingTicket.setStatus("COMPLETED");
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+
+        assertThatThrownBy(() -> service.startExamination(100L))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Chỉ vào khám được vé Đang gọi hoặc Có kết quả cận lâm sàng");
+    }
+
+    @Test
+    void startExamination_roomAlreadyInProgress_throwsBadRequestException() {
+        mockCurrentDoctor();
+        mockDoctorOnDuty(room.getId());
+
+        QueueTicket calledTicket = QueueTicket.builder()
+                .id(101L)
+                .ticketNumber("P101-002")
+                .ticketDate(LocalDate.now())
+                .examinationRoom(room)
+                .status("CALLED")
+                .build();
+        QueueTicket otherInProgress = QueueTicket.builder()
+                .id(102L)
+                .ticketNumber("P101-001")
+                .status("IN_PROGRESS")
+                .build();
+
+        when(queueTicketRepository.findById(101L)).thenReturn(Optional.of(calledTicket));
+        when(queueTicketRepository.findRoomQueueByStatus(LocalDate.now(), room.getId(), "IN_PROGRESS"))
+                .thenReturn(List.of(otherInProgress));
+
+        assertThatThrownBy(() -> service.startExamination(101L))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Phòng đang khám P101-001. Hãy hoàn tất bệnh nhân hiện tại trước.");
+    }
+
+    @Test
+    void startExamination_resultsReady_preservesInitialStartTime() {
+        mockCurrentDoctor();
+        mockDoctorOnDuty(room.getId());
+
+        LocalTime originalStart = LocalTime.of(8, 10);
+        QueueTicket readyTicket = QueueTicket.builder()
+                .id(103L)
+                .ticketNumber("P101-003")
+                .ticketDate(LocalDate.now())
+                .examinationRoom(room)
+                .status("RESULTS_READY")
+                .startTime(originalStart)
+                .build();
+
+        when(queueTicketRepository.findById(103L)).thenReturn(Optional.of(readyTicket));
+        when(queueTicketRepository.save(any(QueueTicket.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        QueueTicketResponse res = service.startExamination(103L);
+
+        assertThat(res.getStatus()).isEqualTo("IN_PROGRESS");
+        assertThat(res.getStartTime()).isEqualTo(originalStart);
+    }
+
+    @Test
+    void setEmergency_alreadyEmergency_doesNotStackScore() {
+        waitingTicket.setIsEmergency(true);
+        waitingTicket.setPriorityScore(105);
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+
+        QueueTicketResponse res = service.setEmergency(100L);
+
+        assertThat(res.getPriorityScore()).isEqualTo(105);
+        verify(queueTicketRepository, never()).save(any());
+    }
+
+    @Test
+    void setEmergency_completedTicket_throwsBadRequestException() {
+        waitingTicket.setStatus("COMPLETED");
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+
+        assertThatThrownBy(() -> service.setEmergency(100L))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Chỉ đánh dấu khẩn cấp được vé đang Chờ hoặc Nhỡ lượt");
+    }
+
+    @Test
+    void cancelTicket_inProgress_throwsBadRequestException() {
+        waitingTicket.setStatus("IN_PROGRESS");
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+
+        assertThatThrownBy(() -> service.cancelTicket(100L, "Huỷ"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("Chỉ huỷ được vé ở trạng thái Chờ, Đang gọi hoặc Nhỡ lượt");
+    }
+
+    @Test
+    void cancelTicket_withAppointment_cancelsAppointmentAndReleasesSlot() {
+        WorkSchedule ws = WorkSchedule.builder().id(55L).build();
+        Appointment appointment = Appointment.builder()
+                .id(77L)
+                .status("CHECKED_IN")
+                .workSchedule(ws)
+                .build();
+        waitingTicket.setAppointment(appointment);
+
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+        when(queueTicketRepository.save(any(QueueTicket.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        QueueTicketResponse res = service.cancelTicket(100L, "Bệnh nhân về");
+
+        assertThat(res.getStatus()).isEqualTo("CANCELLED");
+        assertThat(appointment.getStatus()).isEqualTo("CANCELLED");
+        verify(appointmentRepository).save(appointment);
+        verify(workScheduleService).releaseSlot(55L);
+    }
+
+    @Test
+    void cancelTicket_walkIn_releasesSlotOfShift() {
+        WorkSchedule shift = WorkSchedule.builder().id(56L).build();
+        waitingTicket.setSlotSchedule(shift);
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+        when(queueTicketRepository.save(any(QueueTicket.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.cancelTicket(100L, "Bệnh nhân về");
+
+        verify(workScheduleService).releaseSlot(56L);
+        assertThat(waitingTicket.getSlotSchedule()).isNull();
+    }
+
+    @Test
+    void transferTicket_walkIn_movesSlotToShiftOfTargetRoom() {
+        ExaminationRoom targetRoom = ExaminationRoom.builder().id(2L).roomNumber("P.102").build();
+        WorkSchedule targetShift = WorkSchedule.builder()
+                .id(51L).doctor(Doctor.builder().id(11L).fullName("BS. Phòng 102").build()).examinationRoom(targetRoom)
+                .workDate(LocalDate.now()).startTime(LocalTime.MIN).endTime(LocalTime.MAX)
+                .status("AVAILABLE").build();
+        waitingTicket.setSlotSchedule(WorkSchedule.builder().id(50L).build());
+
+        when(queueTicketRepository.findById(100L)).thenReturn(Optional.of(waitingTicket));
+        when(examinationRoomRepository.findById(2L)).thenReturn(Optional.of(targetRoom));
+        when(workScheduleService.findOnDutySchedule(eq(2L), any(LocalDate.class), any(LocalTime.class)))
+                .thenReturn(Optional.of(targetShift));
+        when(workScheduleService.moveSlot(50L, 51L)).thenReturn(targetShift);
+        when(queueTicketRepository.save(any(QueueTicket.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.transferTicket(100L, 2L, "Phòng 101 quá tải");
+
+        verify(workScheduleService).moveSlot(50L, 51L);
+        assertThat(waitingTicket.getSlotSchedule()).isSameAs(targetShift);
+    }
+
+    // ===== Email báo sắp đến lượt =====
+
+    private QueueTicket waitingTicketWithEmail(long id, String number, String email) {
+        User user = email != null ? User.builder().username("u" + id).email(email).build() : null;
+        Patient p = Patient.builder().id(1000L + id).fullName("BN " + number).user(user).build();
+        return QueueTicket.builder()
+                .id(id).ticketNumber(number).ticketDate(LocalDate.now())
+                .examinationRoom(room).doctor(doctor).patient(p).patientName(p.getFullName())
+                .status("WAITING").priorityScore(10).checkInTime(LocalTime.of(8, (int) id))
+                .build();
+    }
+
+    @Test
+    void notifyApproachingTurns_notifiesOnlyTicketsWithinTwoAhead() {
+        QueueTicket t0 = waitingTicketWithEmail(1L, "P101-001", "a@test.vn");
+        QueueTicket t1 = waitingTicketWithEmail(2L, "P101-002", null);          // không có email -> bỏ qua
+        QueueTicket t2 = waitingTicketWithEmail(3L, "P101-003", "c@test.vn");
+        QueueTicket t3 = waitingTicketWithEmail(4L, "P101-004", "d@test.vn");   // còn 3 người phía trước -> chưa báo
+        when(queueTicketRepository.findRoomQueueByStatus(LocalDate.now(), room.getId(), "WAITING"))
+                .thenReturn(List.of(t0, t1, t2, t3));
+
+        service.notifyApproachingTurns(LocalDate.now(), room.getId());
+
+        org.mockito.ArgumentCaptor<com.demo.be.email.event.QueueTurnApproachingEvent> captor =
+                org.mockito.ArgumentCaptor.forClass(com.demo.be.email.event.QueueTurnApproachingEvent.class);
+        verify(eventPublisher, times(2)).publishEvent(captor.capture());
+        assertThat(captor.getAllValues())
+                .extracting(com.demo.be.email.event.QueueTurnApproachingEvent::getTicketNumber,
+                        com.demo.be.email.event.QueueTurnApproachingEvent::getAheadCount,
+                        com.demo.be.email.event.QueueTurnApproachingEvent::getToEmail)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("P101-001", 0, "a@test.vn"),
+                        org.assertj.core.groups.Tuple.tuple("P101-003", 2, "c@test.vn"));
+        assertThat(t0.getTurnReminderSent()).isTrue();
+        assertThat(t2.getTurnReminderSent()).isTrue();
+        assertThat(t3.getTurnReminderSent()).isFalse();
+        verify(queueTicketRepository).save(t0);
+        verify(queueTicketRepository).save(t2);
+    }
+
+    @Test
+    void notifyApproachingTurns_includesWaitForecastInEmail() {
+        QueueTicket t0 = waitingTicketWithEmail(1L, "P101-001", "a@test.vn");
+        when(queueTicketRepository.findRoomQueueByStatus(LocalDate.now(), room.getId(), "WAITING"))
+                .thenReturn(List.of(t0));
+        LocalTime expected = LocalTime.of(9, 45);
+        when(waitTimeEstimator.forecastRoom(room.getId())).thenReturn(new WaitTimeEstimator.RoomForecast(
+                java.util.Map.of(1L, new WaitTimeEstimator.TicketForecast(0, 12, expected, 0)), 27, 15, 0));
+
+        service.notifyApproachingTurns(LocalDate.now(), room.getId());
+
+        org.mockito.ArgumentCaptor<com.demo.be.email.event.QueueTurnApproachingEvent> captor =
+                org.mockito.ArgumentCaptor.forClass(com.demo.be.email.event.QueueTurnApproachingEvent.class);
+        verify(eventPublisher).publishEvent(captor.capture());
+        assertThat(captor.getValue().getEstimatedWaitMinutes()).isEqualTo(12);
+        assertThat(captor.getValue().getExpectedCallTime()).isEqualTo(expected);
+    }
+
+    @Test
+    void notifyApproachingTurns_alreadyNotified_doesNotSendAgain() {
+        QueueTicket t0 = waitingTicketWithEmail(1L, "P101-001", "a@test.vn");
+        t0.setTurnReminderSent(true);
+        when(queueTicketRepository.findRoomQueueByStatus(LocalDate.now(), room.getId(), "WAITING"))
+                .thenReturn(List.of(t0));
+
+        service.notifyApproachingTurns(LocalDate.now(), room.getId());
+
+        verify(eventPublisher, never()).publishEvent(any());
+        verify(queueTicketRepository, never()).save(any());
+    }
+
+    @Test
+    void callNext_notifiesPatientsMovingIntoTopTwo() {
+        mockCurrentDoctor();
+        mockDoctorOnDuty(room.getId());
+
+        QueueTicket t1 = waitingTicketWithEmail(2L, "P101-002", "b@test.vn");
+        QueueTicket t2 = waitingTicketWithEmail(3L, "P101-003", "c@test.vn");
+        QueueTicket t3 = waitingTicketWithEmail(4L, "P101-004", "d@test.vn");
+        QueueTicket t4 = waitingTicketWithEmail(5L, "P101-005", "e@test.vn");
+        t1.setTurnReminderSent(true);
+        t2.setTurnReminderSent(true);
+
+        when(examinationRoomRepository.findById(room.getId())).thenReturn(Optional.of(room));
+        when(queueTicketRepository.findRoomQueueByStatus(LocalDate.now(), room.getId(), "CALLED"))
+                .thenReturn(Collections.emptyList());
+        // Lần 1: danh sách trước khi gọi; lần 2: sau khi waitingTicket đã được gọi
+        when(queueTicketRepository.findRoomQueueByStatus(LocalDate.now(), room.getId(), "WAITING"))
+                .thenReturn(List.of(waitingTicket, t1, t2, t3), List.of(t1, t2, t3, t4));
+        when(queueTicketRepository.save(any(QueueTicket.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.callNext(room.getId());
+
+        org.mockito.ArgumentCaptor<com.demo.be.email.event.QueueTurnApproachingEvent> captor =
+                org.mockito.ArgumentCaptor.forClass(com.demo.be.email.event.QueueTurnApproachingEvent.class);
+        verify(eventPublisher).publishEvent(captor.capture());
+        assertThat(captor.getValue().getTicketNumber()).isEqualTo("P101-004");
+        assertThat(captor.getValue().getAheadCount()).isEqualTo(2);
+        assertThat(t4.getTurnReminderSent()).isFalse();
+    }
+}

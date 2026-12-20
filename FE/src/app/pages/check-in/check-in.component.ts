@@ -6,7 +6,7 @@ import { QueueService } from '../../services/queue.service';
 import { ScheduleService } from '../../services/schedule.service';
 import { AuthService } from '../../services/auth.service';
 import { CheckInRequest, QueueTicket, PatientLookup } from '../../models/queue.model';
-import { ExaminationRoom } from '../../models/schedule.model';
+import { ExaminationRoom, WorkSchedule } from '../../models/schedule.model';
 import { toIsoDate } from '../../utils/date.utils';
 
 @Component({
@@ -153,8 +153,8 @@ import { toIsoDate } from '../../utils/date.utils';
                       }
                     </div>
                   </div>
-                  <button class="btn btn-sm btn-outline-danger" (click)="resetFormToNew()" title="Hủy liên kết hồ sơ">
-                    <i class="bi bi-x-lg"></i>
+                  <button type="button" class="btn btn-sm btn-outline-danger" (click)="resetFormToNew()" title="Hủy liên kết hồ sơ">
+                    <i class="bi bi-x-lg"></i> Bỏ chọn
                   </button>
                 </div>
               }
@@ -179,12 +179,13 @@ import { toIsoDate } from '../../utils/date.utils';
                       name="patientName"
                       placeholder="Ví dụ: Nguyễn Văn An"
                       class="form-control"
+                      [readonly]="!!selectedPatient()"
                       required
                     />
                   </div>
                   <div class="form-group flex-1">
                     <label class="form-label required">Giới tính</label>
-                    <select [(ngModel)]="form.patientGender" name="patientGender" class="form-control" required>
+                    <select [(ngModel)]="form.patientGender" name="patientGender" class="form-control" [disabled]="!!selectedPatient()" required>
                       <option value="Nam">Nam</option>
                       <option value="Nữ">Nữ</option>
                       <option value="Khác">Khác</option>
@@ -215,6 +216,7 @@ import { toIsoDate } from '../../utils/date.utils';
                       (change)="onDobChange()"
                       [max]="todayString"
                       class="form-control"
+                      [readonly]="!!selectedPatient()"
                       required
                     />
                     <small class="form-hint">
@@ -252,13 +254,34 @@ import { toIsoDate } from '../../utils/date.utils';
                     @for (floor of availableFloors(); track floor) {
                       <optgroup [label]="'🏢 Tầng ' + floor">
                         @for (r of getRoomsByFloor(floor); track r.id) {
-                          <option [ngValue]="r.id">
-                            {{ r.roomNumber }} - {{ r.roomName }} (Tầng {{ r.floor }} • Đang chờ: {{ getRoomWaitingCount(r.id) }} ca)
+                          <option [ngValue]="r.id" [class]="'slot-option-' + getRoomSlotLevel(r.id)">
+                            {{ r.roomNumber }} - {{ r.roomName }} (Tầng {{ r.floor }} • Đang chờ: {{ getRoomWaitingCount(r.id) }} ca • {{ getRoomSlotLabel(r.id) }})
                           </option>
                         }
                       </optgroup>
                     }
                   </select>
+                  @if (getSelectedRoom(); as selected) {
+                    @if (getRoomShift(selected.id); as shift) {
+                      <span class="form-hint">
+                        Ca {{ shift.startTime.slice(0, 5) }}–{{ shift.endTime.slice(0, 5) }} • {{ shift.doctorName }} •
+                        <span [class]="'slot-badge slot-' + getRoomSlotLevel(selected.id)">
+                          Còn trống {{ getRoomRemainingSlots(selected.id) }}/{{ shift.maxPatients }} slot
+                          @switch (getRoomSlotLevel(selected.id)) {
+                            @case ('full') { • Đã đầy }
+                            @case ('warning') { • Sắp đầy }
+                          }
+                        </span>
+                      </span>
+                      @if (getRoomSlotLevel(selected.id) === 'full') {
+                        <span class="form-hint text-danger">
+                          Ca đã đủ số tối đa: vẫn cấp số được nhưng bác sĩ sẽ khám vượt chỉ tiêu, nên cân nhắc phòng khác.
+                        </span>
+                      }
+                    } @else {
+                      <span class="form-hint text-danger">Phòng này không còn ca trực nào trong hôm nay.</span>
+                    }
+                  }
                 </div>
 
                 <!-- Emergency Priority Checkbox -->
@@ -822,6 +845,22 @@ import { toIsoDate } from '../../utils/date.utils';
       border-radius: var(--radius-xs);
     }
 
+    /* Slot ca trực của phòng: xanh còn nhiều, vàng sắp đầy (>= 80%), đỏ đã đầy */
+    .slot-option-ok { color: #166534; }
+    .slot-option-warning { color: #b45309; }
+    .slot-option-full, .slot-option-none { color: #b91c1c; }
+
+    .slot-badge {
+      display: inline-block;
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 0.05rem 0.45rem;
+      border-radius: var(--radius-xs);
+    }
+    .slot-ok { background: #dcfce7; color: #166534; }
+    .slot-warning { background: #fef3c7; color: #92400e; }
+    .slot-full, .slot-none { background: #fee2e2; color: #b91c1c; }
+
     .badge-normal {
       background: #f1f5f9;
       color: #475569;
@@ -1188,6 +1227,9 @@ export class CheckInComponent implements OnInit, OnDestroy {
   // Map room id to waiting count for room card indicator
   roomWaitingCounts = signal<Record<number, number>>({});
 
+  // Ca đang trực hôm nay của từng phòng (ca mà vé vãng lai sẽ chiếm slot)
+  readonly roomShifts = signal<Record<number, WorkSchedule>>({});
+
   readonly selectedFloorFilter = signal<number | null>(null);
 
   readonly availableFloors = computed(() => {
@@ -1213,11 +1255,13 @@ export class CheckInComponent implements OnInit, OnDestroy {
     this.loadRooms();
     this.loadRecentTickets();
     this.loadDisplayBoardCounts();
+    this.loadRoomShifts();
 
     // Poll recent tickets and room loads every 6s
     this.pollingTimer = setInterval(() => {
       this.loadRecentTickets(false);
       this.loadDisplayBoardCounts();
+      this.loadRoomShifts();
     }, 6000);
   }
 
@@ -1272,12 +1316,75 @@ export class CheckInComponent implements OnInit, OnDestroy {
     return this.roomWaitingCounts()[roomId] || 0;
   }
 
+  // Lấy ca hôm nay của các phòng và chọn ca đang trực giống BE (QueueService.findOnDutySchedule):
+  // ca chưa huỷ, chưa kết thúc, bắt đầu sớm nhất
+  loadRoomShifts(): void {
+    const today = toIsoDate(new Date());
+    this.scheduleService.getSchedules({ startDate: today, endDate: today }).subscribe({
+      next: res => {
+        if (!res.success || !res.data) return;
+        const now = new Date().toTimeString().slice(0, 8); // HH:mm:ss
+        const shifts: Record<number, WorkSchedule> = {};
+        for (const s of res.data) {
+          if (s.status === 'CANCELLED' || !s.examinationRoomId) continue;
+          if (s.endTime && this.normalizeTime(s.endTime) <= now) continue;
+          const current = shifts[s.examinationRoomId];
+          if (!current || this.normalizeTime(s.startTime) < this.normalizeTime(current.startTime)) {
+            shifts[s.examinationRoomId] = s;
+          }
+        }
+        this.roomShifts.set(shifts);
+      }
+    });
+  }
+
+  private normalizeTime(time: string): string {
+    return time.length === 5 ? time + ':00' : time;
+  }
+
+  getRoomShift(roomId: number): WorkSchedule | undefined {
+    return this.roomShifts()[roomId];
+  }
+
+  // Mức độ đầy của ca đang trực: none (không còn ca), ok, warning (>= 80%), full
+  getRoomSlotLevel(roomId: number): 'none' | 'ok' | 'warning' | 'full' {
+    const shift = this.getRoomShift(roomId);
+    if (!shift) return 'none';
+    const max = shift.maxPatients || 0;
+    const booked = shift.currentBookedCount || 0;
+    if (max <= 0 || booked >= max) return 'full';
+    return booked / max >= 0.8 ? 'warning' : 'ok';
+  }
+
+  // Số slot còn trống của ca đang trực (không âm khi ca đã nhận vượt số tối đa)
+  getRoomRemainingSlots(roomId: number): number {
+    const shift = this.getRoomShift(roomId);
+    if (!shift) return 0;
+    return Math.max(0, (shift.maxPatients || 0) - (shift.currentBookedCount || 0));
+  }
+
+  getRoomSlotLabel(roomId: number): string {
+    const shift = this.getRoomShift(roomId);
+    if (!shift) return 'Hết ca trực';
+    const label = `Còn trống: ${this.getRoomRemainingSlots(roomId)}/${shift.maxPatients ?? 0} slot`;
+    switch (this.getRoomSlotLevel(roomId)) {
+      case 'full': return label + ' ⛔ Đã đầy';
+      case 'warning': return label + ' ⚠ Sắp đầy';
+      default: return label;
+    }
+  }
+
   onSearchInput(): void {
     if (this.searchDebounceTimer) clearTimeout(this.searchDebounceTimer);
     const kw = this.searchKeyword.trim();
     if (!kw) {
       this.lookupResults.set([]);
       this.hasSearched.set(false);
+      // Xóa ô tìm kiếm => bỏ liên kết bệnh nhân cũ để tránh ghi đè danh tính khi nhập khách mới
+      if (this.selectedPatient() || this.form.patientId) {
+        this.selectedPatient.set(null);
+        this.form.patientId = undefined;
+      }
       return;
     }
     this.searchDebounceTimer = setTimeout(() => {
@@ -1307,6 +1414,8 @@ export class CheckInComponent implements OnInit, OnDestroy {
     this.searchKeyword = '';
     this.lookupResults.set([]);
     this.hasSearched.set(false);
+    this.selectedPatient.set(null);
+    this.form.patientId = undefined;
   }
 
   selectPatient(p: PatientLookup): void {
@@ -1431,6 +1540,7 @@ export class CheckInComponent implements OnInit, OnDestroy {
         // Refresh recent tickets
         this.loadRecentTickets(false);
         this.loadDisplayBoardCounts();
+        this.loadRoomShifts();
       },
       error: err => {
         this.submitting.set(false);

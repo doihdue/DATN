@@ -14,5 +14,5 @@ public class DailyStatDto {
     private String dayOfWeek;
     private long totalTickets;
     private long completedExaminations;
-    private double avgWaitingMinutes;
+    private Double avgWaitingMinutes; // null = chưa có dữ liệu
 }

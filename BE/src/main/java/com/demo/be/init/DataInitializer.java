@@ -36,6 +36,7 @@ public class DataInitializer implements CommandLineRunner {
     private final QueueTicketRepository queueTicketRepository;
     private final AppointmentRepository appointmentRepository;
     private final LabServiceRepository labServiceRepository;
+    private final LabCategoryRepository labCategoryRepository;
     private final LabOrderRepository labOrderRepository;
     private final StaffShiftRepository staffShiftRepository;
     private final LabTechnicianRepository labTechnicianRepository;
@@ -49,6 +50,10 @@ public class DataInitializer implements CommandLineRunner {
 
         // 0. Dữ liệu cũ: KTV từng lưu là Employee kèm cột employees.department -> chuyển sang bảng lab_technicians
         migrateLabTechnicians();
+        migrateLabResults();
+        dropUnusedSchema();
+        initLabCategories();
+        migrateLabCategories();
 
         // 1. Tạo các vai trò (Roles)
         Role adminRole = createRoleIfNotFound("ROLE_ADMIN", "Quản trị viên toàn hệ thống");
@@ -730,6 +735,25 @@ public class DataInitializer implements CommandLineRunner {
             jdbcTemplate.execute("ALTER TABLE employees DROP COLUMN department");
             log.info("-> Đã chuyển {} kỹ thuật viên sang bảng lab_technicians và bỏ cột employees.department", moved);
         }
+        // Vá dữ liệu cũ: tài khoản có ROLE_LAB_TECH tạo trước khi tách bảng con mới chỉ nằm ở employees, chưa có dòng ở lab_technicians
+        int backfilled = jdbcTemplate.update(
+                "INSERT INTO lab_technicians (id, department) " +
+                "SELECT DISTINCT e.id, " +
+                "CASE WHEN u.username = 'ktv_minh' " +
+                "OR LOWER(ISNULL(e.position, N'')) LIKE N'%hình ảnh%' " +
+                "OR LOWER(ISNULL(e.position, N'')) LIKE N'%x-quang%' " +
+                "OR LOWER(ISNULL(e.position, N'')) LIKE N'%siêu âm%' " +
+                "THEN 'CHAN_DOAN_HINH_ANH' ELSE 'XET_NGHIEM' END " +
+                "FROM users u " +
+                "JOIN user_roles ur ON ur.user_id = u.id " +
+                "JOIN roles r ON r.id = ur.role_id " +
+                "JOIN employees e ON e.id = u.person_id " +
+                "WHERE r.name = 'ROLE_LAB_TECH' " +
+                "AND NOT EXISTS (SELECT 1 FROM doctors d WHERE d.id = e.id) " +
+                "AND NOT EXISTS (SELECT 1 FROM lab_technicians t WHERE t.id = e.id)");
+        if (backfilled > 0) {
+            log.info("-> Đã bổ sung {} kỹ thuật viên cũ vào bảng lab_technicians", backfilled);
+        }
         // Hibernate không tạo được khoá ngoại này khi bảng ca trực đã có dữ liệu trước lúc chuyển KTV
         jdbcTemplate.execute("IF OBJECT_ID('fk_staff_shift_technician', 'F') IS NULL " +
                 "ALTER TABLE staff_shifts ADD CONSTRAINT fk_staff_shift_technician " +
@@ -745,6 +769,135 @@ public class DataInitializer implements CommandLineRunner {
             jdbcTemplate.execute("ALTER TABLE lab_orders DROP COLUMN performer_id");
             log.info("-> Đã bỏ cột cũ lab_orders.performer_id");
         }
+    }
+
+    // Chạy 1 lần trên DB cũ: kết quả xét nghiệm tách từ lab_orders sang bảng lab_results;
+    // bỏ cột work_schedule_id (lịch bác sĩ khám, chưa từng được dùng cho chỉ định xét nghiệm)
+    private void migrateLabResults() {
+        Integer hasOldColumns = jdbcTemplate.queryForObject(
+                "SELECT CASE WHEN COL_LENGTH('lab_orders', 'result_value') IS NULL THEN 0 ELSE 1 END", Integer.class);
+        if (hasOldColumns != null && hasOldColumns == 1) {
+            int moved = jdbcTemplate.update("INSERT INTO lab_results " +
+                    "(lab_order_id, result_value, unit, reference_range, is_abnormal, conclusion, result_time) " +
+                    "SELECT lo.id, lo.result_value, ls.unit, ls.reference_range, ISNULL(lo.is_abnormal, 0), lo.conclusion, " +
+                    "ISNULL(lo.performed_time, lo.order_time) " +
+                    "FROM lab_orders lo JOIN lab_services ls ON ls.id = lo.lab_service_id " +
+                    "WHERE lo.status = 'COMPLETED' AND lo.result_value IS NOT NULL " +
+                    "AND NOT EXISTS (SELECT 1 FROM lab_results r WHERE r.lab_order_id = lo.id)");
+            for (String column : List.of("result_value", "is_abnormal", "conclusion", "performed_time")) {
+                if (jdbcTemplate.queryForObject("SELECT CASE WHEN COL_LENGTH('lab_orders', ?) IS NULL THEN 0 ELSE 1 END",
+                        Integer.class, column) == 1) {
+                    jdbcTemplate.execute("ALTER TABLE lab_orders DROP COLUMN " + column);
+                }
+            }
+            log.info("-> Đã chuyển {} kết quả xét nghiệm sang bảng lab_results", moved);
+        }
+        Integer hasWorkSchedule = jdbcTemplate.queryForObject(
+                "SELECT CASE WHEN COL_LENGTH('lab_orders', 'work_schedule_id') IS NULL THEN 0 ELSE 1 END", Integer.class);
+        if (hasWorkSchedule != null && hasWorkSchedule == 1) {
+            dropForeignKeys("lab_orders", "work_schedule_id", null);
+            jdbcTemplate.execute("ALTER TABLE lab_orders DROP COLUMN work_schedule_id");
+            log.info("-> Đã bỏ cột lab_orders.work_schedule_id không dùng");
+        }
+    }
+
+    // Danh mục loại xét nghiệm chuẩn; loại "Chẩn đoán hình ảnh" do khoa CĐHA thực hiện
+    private void initLabCategories() {
+        createLabCategoryIfNotFound("Huyết học", LabCategory.XET_NGHIEM,
+                "Xét nghiệm tế bào máu: bạch cầu, hồng cầu, tiểu cầu, công thức máu.");
+        createLabCategoryIfNotFound("Sinh hóa máu", LabCategory.XET_NGHIEM,
+                "Định lượng các chất trong máu: đường huyết, chức năng thận, acid uric.");
+        createLabCategoryIfNotFound("Men gan", LabCategory.XET_NGHIEM,
+                "Đánh giá chức năng và tổn thương tế bào gan, đường mật (AST, ALT, GGT).");
+        createLabCategoryIfNotFound("Mỡ máu", LabCategory.XET_NGHIEM,
+                "Bộ mỡ máu: Cholesterol, Triglycerid, HDL, LDL.");
+        createLabCategoryIfNotFound("Nước tiểu", LabCategory.XET_NGHIEM,
+                "Tổng phân tích nước tiểu, tầm soát bệnh thận - tiết niệu.");
+        createLabCategoryIfNotFound("Miễn dịch", LabCategory.XET_NGHIEM,
+                "Test nhanh, xét nghiệm kháng nguyên/kháng thể và chỉ số viêm.");
+        createLabCategoryIfNotFound("Chẩn đoán hình ảnh", LabCategory.CHAN_DOAN_HINH_ANH,
+                "X-Quang, siêu âm, điện tim, chụp cắt lớp: thực hiện tại các phòng Chẩn đoán hình ảnh.");
+    }
+
+    private LabCategory createLabCategoryIfNotFound(String name, String department, String description) {
+        LabCategory category = labCategoryRepository.findByNameIgnoreCase(name)
+                .orElseGet(() -> labCategoryRepository.save(LabCategory.builder()
+                        .name(name).department(department).description(description).build()));
+        if (category.getDescription() == null && description != null) {
+            category.setDescription(description);
+        }
+        return category;
+    }
+
+    // Chạy 1 lần trên DB cũ: loại xét nghiệm từng lưu dạng chữ ở lab_services.category
+    // -> chuyển sang bảng lab_categories (khoá ngoại lab_category_id) rồi bỏ cột cũ
+    private void migrateLabCategories() {
+        Integer hasOldColumn = jdbcTemplate.queryForObject(
+                "SELECT CASE WHEN COL_LENGTH('lab_services', 'category') IS NULL THEN 0 ELSE 1 END", Integer.class);
+        if (hasOldColumn == null || hasOldColumn == 0) {
+            return;
+        }
+        List<String> names = jdbcTemplate.queryForList(
+                "SELECT DISTINCT LTRIM(RTRIM(category)) FROM lab_services " +
+                "WHERE category IS NOT NULL AND LTRIM(RTRIM(category)) <> ''", String.class);
+        for (String name : names) {
+            String department = "Chẩn đoán hình ảnh".equalsIgnoreCase(name)
+                    ? LabCategory.CHAN_DOAN_HINH_ANH : LabCategory.XET_NGHIEM;
+            createLabCategoryIfNotFound(name, department, null);
+        }
+        labCategoryRepository.flush();
+        int linked = jdbcTemplate.update("UPDATE ls SET ls.lab_category_id = c.id " +
+                "FROM lab_services ls JOIN lab_categories c ON c.name = LTRIM(RTRIM(ls.category)) " +
+                "WHERE ls.lab_category_id IS NULL");
+        jdbcTemplate.execute("ALTER TABLE lab_services DROP COLUMN category");
+        log.info("-> Đã gán loại xét nghiệm cho {} dịch vụ và bỏ cột lab_services.category", linked);
+    }
+
+    // Bỏ bảng / cột không còn entity tương ứng: clinics, permissions, role_permissions (bảng trống),
+    // examination_rooms.clinic_id, ai_chat_sessions.ended_at (chưa từng được ghi)
+    private void dropUnusedSchema() {
+        dropColumnIfExists("examination_rooms", "clinic_id");
+        dropColumnIfExists("ai_chat_sessions", "ended_at");
+        for (String table : List.of("role_permissions", "permissions", "clinics")) {
+            Integer exists = jdbcTemplate.queryForObject(
+                    "SELECT CASE WHEN OBJECT_ID(?, 'U') IS NULL THEN 0 ELSE 1 END", Integer.class, table);
+            if (exists == null || exists == 0) {
+                continue;
+            }
+            Integer rows = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
+            if (rows != null && rows == 0) {
+                jdbcTemplate.execute("DROP TABLE " + table);
+                log.info("-> Đã bỏ bảng không dùng: {}", table);
+            } else {
+                log.warn("-> Giữ bảng {} vì vẫn còn {} dòng dữ liệu", table, rows);
+            }
+        }
+    }
+
+    private void dropColumnIfExists(String table, String column) {
+        Integer exists = jdbcTemplate.queryForObject(
+                "SELECT CASE WHEN COL_LENGTH(?, ?) IS NULL THEN 0 ELSE 1 END", Integer.class, table, column);
+        if (exists != null && exists == 1) {
+            dropForeignKeys(table, column, null);
+            jdbcTemplate.execute("ALTER TABLE " + table + " DROP COLUMN " + column);
+            log.info("-> Đã bỏ cột không dùng: {}.{}", table, column);
+        }
+    }
+
+    // Kết quả mẫu cho chỉ định đã hoàn thành
+    private LabResult sampleResult(LabService service, String value, boolean abnormal, String conclusion, int minutesAgo) {
+        return LabResult.builder()
+                .resultValue(value).isAbnormal(abnormal).conclusion(conclusion)
+                .unit(service.getUnit()).referenceRange(service.getReferenceRange())
+                .resultTime(LocalDateTime.now().minusMinutes(minutesAgo))
+                .build();
+    }
+
+    // Gắn kết quả vào chỉ định (hai chiều) trước khi lưu
+    private LabOrder withResult(LabOrder order, LabResult result) {
+        result.setLabOrder(order);
+        order.setResult(result);
+        return order;
     }
 
     // Xoá các khoá ngoại trên một cột (referencedTable = null: mọi bảng đích); tên khoá do Hibernate sinh ngẫu nhiên nên tra theo cột
@@ -1048,22 +1201,28 @@ public class DataInitializer implements CommandLineRunner {
     }
 
     private LabService createLabServiceIfNotFound(String code, String name, Double price, String refRange,
-                                                  Double lower, Double upper, String unit, String category, String desc) {
-        return labServiceRepository.findByServiceCode(code).orElseGet(() -> {
-            LabService s = LabService.builder()
-                    .serviceCode(code)
-                    .serviceName(name)
-                    .price(price)
-                    .referenceRange(refRange)
-                    .lowerLimit(lower)
-                    .upperLimit(upper)
-                    .unit(unit)
-                    .category(category)
-                    .description(desc)
-                    .isActive(true)
-                    .build();
-            return labServiceRepository.save(s);
-        });
+                                                  Double lower, Double upper, String unit, String categoryName, String desc) {
+        LabCategory category = labCategoryRepository.findByNameIgnoreCase(categoryName)
+                .orElseThrow(() -> new IllegalStateException("Chưa có loại xét nghiệm " + categoryName));
+        LabService existing = labServiceRepository.findByServiceCode(code).orElse(null);
+        if (existing != null) {
+            if (existing.getCategory() == null) {
+                existing.setCategory(category);
+            }
+            return existing;
+        }
+        return labServiceRepository.save(LabService.builder()
+                .serviceCode(code)
+                .serviceName(name)
+                .price(price)
+                .referenceRange(refRange)
+                .lowerLimit(lower)
+                .upperLimit(upper)
+                .unit(unit)
+                .category(category)
+                .description(desc)
+                .isActive(true)
+                .build());
     }
 
     /**
@@ -1239,17 +1398,17 @@ public class DataInitializer implements CommandLineRunner {
             List<LabOrder> orders2 = new ArrayList<>();
             if (chol != null) {
                 orders2.add(LabOrder.builder().medicalRecord(record2).labService(chol).price(chol.getPrice())
-                        .status("PROCESSING").resultValue("Đang ly tâm mẫu huyết thanh").notes("Mẫu máu lấy lúc 09:10").build());
+                        .status("PROCESSING").notes("Mẫu máu lấy lúc 09:10, đang ly tâm mẫu huyết thanh").build());
             }
             if (ldl != null) {
                 orders2.add(LabOrder.builder().medicalRecord(record2).labService(ldl).price(ldl.getPrice())
-                        .status("PROCESSING").resultValue("Đang ủ hóa chất đo quang").notes("Chờ đọc kết quả máy tự động").build());
+                        .status("PROCESSING").notes("Đang ủ hóa chất đo quang, chờ đọc kết quả máy tự động").build());
             }
             if (ecg != null) {
-                orders2.add(LabOrder.builder().medicalRecord(record2).labService(ecg).price(ecg.getPrice())
-                        .status("COMPLETED").resultValue("Nhịp xoang đều, 76 ck/phút, ST không chênh")
-                        .conclusion("Chưa thấy hình ảnh thiếu máu cục bộ cơ tim trên điện tâm đồ").performedTime(LocalDateTime.now().minusMinutes(20))
-                        .notes("Đã in bản ghi 12 cần").build());
+                orders2.add(withResult(LabOrder.builder().medicalRecord(record2).labService(ecg).price(ecg.getPrice())
+                        .status("COMPLETED").notes("Đã in bản ghi 12 cần").build(),
+                        sampleResult(ecg, "Nhịp xoang đều, 76 ck/phút, ST không chênh", false,
+                                "Chưa thấy hình ảnh thiếu máu cục bộ cơ tim trên điện tâm đồ", 20)));
             }
             labOrderRepository.saveAll(orders2);
             log.info("-> Đã tạo ca P102-003 (Bùi Thanh Hương) với 2 chỉ định PROCESSING và 1 COMPLETED!");
@@ -1290,19 +1449,19 @@ public class DataInitializer implements CommandLineRunner {
 
             List<LabOrder> orders3 = new ArrayList<>();
             if (glu != null) {
-                orders3.add(LabOrder.builder().medicalRecord(record3).labService(glu).price(glu.getPrice())
-                        .resultValue("9.8").isAbnormal(true).conclusion("Đường huyết lúc đói tăng cao vượt ngưỡng tham chiếu (3.9 - 6.4 mmol/L)")
-                        .status("COMPLETED").performedTime(LocalDateTime.now().minusMinutes(15)).notes("Đã kiểm tra lại 2 lần trên máy sinh hóa").build());
+                orders3.add(withResult(LabOrder.builder().medicalRecord(record3).labService(glu).price(glu.getPrice())
+                        .status("COMPLETED").notes("Đã kiểm tra lại 2 lần trên máy sinh hóa").build(),
+                        sampleResult(glu, "9.8", true, "Đường huyết lúc đói tăng cao vượt ngưỡng tham chiếu (3.9 - 6.4 mmol/L)", 15)));
             }
             if (alt != null) {
-                orders3.add(LabOrder.builder().medicalRecord(record3).labService(alt).price(alt.getPrice())
-                        .resultValue("68.0").isAbnormal(true).conclusion("Hoạt độ men gan ALT tăng gấp 1.7 lần giới hạn trên (< 40 U/L)")
-                        .status("COMPLETED").performedTime(LocalDateTime.now().minusMinutes(15)).notes("Huyết thanh đục nhẹ").build());
+                orders3.add(withResult(LabOrder.builder().medicalRecord(record3).labService(alt).price(alt.getPrice())
+                        .status("COMPLETED").notes("Huyết thanh đục nhẹ").build(),
+                        sampleResult(alt, "68.0", true, "Hoạt độ men gan ALT tăng gấp 1.7 lần giới hạn trên (< 40 U/L)", 15)));
             }
             if (hba1c != null) {
-                orders3.add(LabOrder.builder().medicalRecord(record3).labService(hba1c).price(hba1c.getPrice())
-                        .resultValue("7.8").isAbnormal(true).conclusion("Chỉ số HbA1c tăng cao (> 6.5%), xác định đái tháo đường chưa kiểm soát")
-                        .status("COMPLETED").performedTime(LocalDateTime.now().minusMinutes(15)).notes("Chạy sắc ký lỏng cao áp").build());
+                orders3.add(withResult(LabOrder.builder().medicalRecord(record3).labService(hba1c).price(hba1c.getPrice())
+                        .status("COMPLETED").notes("Chạy sắc ký lỏng cao áp").build(),
+                        sampleResult(hba1c, "7.8", true, "Chỉ số HbA1c tăng cao (> 6.5%), xác định đái tháo đường chưa kiểm soát", 15)));
             }
             labOrderRepository.saveAll(orders3);
             log.info("-> Đã tạo ca P101-006 (Lê Thị Mai) với 3 chỉ định COMPLETED bất thường!");

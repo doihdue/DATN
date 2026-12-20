@@ -2,6 +2,7 @@ package com.demo.be.controller;
 
 import com.demo.be.dto.request.ChangePasswordRequest;
 import com.demo.be.dto.request.CreateUserRequest;
+import com.demo.be.dto.request.ForgotPasswordRequest;
 import com.demo.be.dto.request.LoginRequest;
 import com.demo.be.dto.request.RefreshTokenRequest;
 import com.demo.be.dto.request.RegisterRequest;
@@ -81,6 +82,13 @@ public class AuthController {
             @Valid @RequestBody ChangePasswordRequest request) {
         authService.changePassword(currentUser, request);
         return ResponseEntity.ok(ApiResponse.success(null, "Đổi mật khẩu thành công"));
+    }
+
+    @PostMapping("/forgot-password")
+    public ResponseEntity<ApiResponse<Void>> forgotPassword(@Valid @RequestBody ForgotPasswordRequest request) {
+        authService.forgotPassword(request);
+        return ResponseEntity.ok(ApiResponse.success(null,
+                "Nếu email đã được đăng ký, mật khẩu mới sẽ được gửi tới hộp thư của bạn trong ít phút"));
     }
 
     @PostMapping("/admin/create-user")

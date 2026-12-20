@@ -211,10 +211,16 @@ import { toIsoDate } from '../../utils/date.utils';
                         <div class="signed-by text-muted small">
                           {{ order.performerName || 'KTV' }} · {{ formatDateTime(order.performedTime) }}
                         </div>
+                        @if (order.shiftLabel) {
+                          <div class="signed-by text-muted small">{{ order.shiftLabel }}{{ order.labRoomNumber ? ' · ' + order.labRoomNumber : '' }}</div>
+                        }
                       } @else if (order.status === 'PROCESSING') {
                         <span class="badge badge-waiting">Đang đo</span>
                         @if (order.performerName) {
                           <div class="signed-by text-muted small">Tiếp nhận: {{ order.performerName }}</div>
+                          @if (order.shiftLabel) {
+                            <div class="signed-by text-muted small">{{ order.shiftLabel }}{{ order.labRoomNumber ? ' · ' + order.labRoomNumber : '' }}</div>
+                          }
                         }
                       } @else {
                         <span class="badge badge-waiting">Chưa có kết quả</span>
@@ -1203,10 +1209,15 @@ export class LabManagementComponent implements OnInit, OnDestroy {
     if (this.alertTimer) clearTimeout(this.alertTimer);
   }
 
+  private worklistReqSeq = 0;
+
   loadOrders(showSpinner: boolean): void {
+    const reqId = ++this.worklistReqSeq;
+    const requestedDate = this.workDate();
     if (showSpinner) this.loading.set(true);
-    this.labService.getWorklist(this.workDate()).subscribe({
+    this.labService.getWorklist(requestedDate).subscribe({
       next: res => {
+        if (reqId !== this.worklistReqSeq || requestedDate !== this.workDate()) return;
         this.orders.set(res.data || []);
         this.loadError.set(null);
         // Danh sách ngắn lại (đã làm xong) thì không để trang hiện tại vượt quá số trang
@@ -1214,6 +1225,7 @@ export class LabManagementComponent implements OnInit, OnDestroy {
         this.loading.set(false);
       },
       error: err => {
+        if (reqId !== this.worklistReqSeq || requestedDate !== this.workDate()) return;
         this.loadError.set(err.error?.message || 'Không tải được danh sách chỉ định xét nghiệm. Vui lòng thử lại.');
         this.loading.set(false);
       }

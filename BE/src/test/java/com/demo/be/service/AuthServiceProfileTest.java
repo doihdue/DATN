@@ -19,7 +19,7 @@ import com.demo.be.repository.SpecialtyRepository;
 import com.demo.be.repository.UserRepository;
 import com.demo.be.security.JwtService;
 import com.demo.be.security.UserPrincipal;
-import com.demo.be.service.impl.AuthServiceImpl;
+import com.demo.be.service.AuthService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -74,7 +74,7 @@ class AuthServiceProfileTest {
     private JwtService jwtService;
 
     @InjectMocks
-    private AuthServiceImpl authService;
+    private AuthService authService;
 
     private User sampleUser;
     private UserPrincipal userPrincipal;

@@ -1,0 +1,105 @@
+id,label,category,text
+# label: 1 = cấp cứu, 0 = không cấp cứu. Cột text là phần còn lại của dòng (được phép chứa dấu phẩy).
+# Nhóm HARD_NEG: câu không cấp cứu nhưng chứa từ dễ gây nhầm, dùng để đo độ đặc hiệu.
+# ===== CẤP CỨU (50) =====
+1,1,STROKE,Bố tôi tự nhiên nói ngọng, miệng bị méo sang một bên
+2,1,STROKE,Mẹ tôi đột nhiên yếu nửa người bên phải, cầm cốc không được
+3,1,STROKE,Ông tôi sáng nay bị tê nửa người, nói khó
+4,1,STROKE,Tôi nghĩ bà tôi bị đột quỵ, phải làm sao
+5,1,STROKE,Chồng tôi đang nói chuyện thì nói không rõ chữ, tay trái buông thõng
+6,1,STROKE,Nhìn mặt bố tôi bị lệch hẳn sang một bên, cười thì méo
+7,1,STROKE,Bà tôi bị liệt nửa người từ chiều nay
+8,1,STROKE,Ba tôi đột ngột không nhấc được tay phải lên và nói lắp bắp
+9,1,STROKE,Mẹ tôi tự dưng nói líu lưỡi, chân tay một bên không cử động được
+10,1,STROKE,Ông nhà tôi có dấu hiệu tai biến, xệch miệng và chảy nước miếng
+11,1,CHEST,Tôi bị đau ngực dữ dội lan ra cánh tay trái
+12,1,CHEST,Ngực tôi như có tảng đá đè lên, vã mồ hôi lạnh
+13,1,CHEST,Tức ngực, khó thở từ 30 phút nay không đỡ
+14,1,CHEST,Đau thắt ngực trái, lan lên hàm, buồn nôn
+15,1,CHEST,Chồng tôi ôm ngực kêu đau rồi mặt tái nhợt
+16,1,BREATHING,Tôi khó thở quá, thở không ra hơi
+17,1,BREATHING,Con tôi thở rít, môi tím tái
+18,1,BREATHING,Bố tôi thở hổn hển, không nói được thành câu
+19,1,BREATHING,Bị hen lên cơn, xịt thuốc không đỡ, ngột ngạt lắm
+20,1,BREATHING,Bé nhà tôi bị hóc hạt lạc, ho sặc sụa và tím mặt
+21,1,SEIZURE,Con tôi đang co giật, mắt trợn ngược
+22,1,SEIZURE,Bé sốt cao rồi bị giật tay chân, sùi bọt mép
+23,1,SEIZURE,Anh tôi lên cơn động kinh mãi không dừng hơn 5 phút
+24,1,CONSCIOUSNESS,Bà tôi bất tỉnh gọi không trả lời
+25,1,CONSCIOUSNESS,Tôi vừa bị ngất xỉu ở nhà tắm
+26,1,CONSCIOUSNESS,Ông tôi lơ mơ, gọi mãi mới mở mắt rồi lại lịm đi
+27,1,CONSCIOUSNESS,Bạn tôi ngã xuống bất động, không thấy thở
+28,1,CONSCIOUSNESS,Con tôi li bì, gọi không dậy
+29,1,BLEEDING,Tay tôi bị dao cứa, chảy máu nhiều không cầm được
+30,1,BLEEDING,Tôi nôn ra máu tươi cả bát
+31,1,BLEEDING,Đi ngoài ra phân đen như bã cà phê, chóng mặt muốn ngã
+32,1,BLEEDING,Vợ tôi đang mang thai bị ra máu ồ ạt
+33,1,BLEEDING,Bị tai nạn xe máy, máu chảy lênh láng ở chân
+34,1,SUICIDE,Tôi muốn chết, không thiết sống nữa
+35,1,SUICIDE,Tôi đang nghĩ đến chuyện tự sát
+36,1,SUICIDE,Tôi vừa uống hết cả vỉ thuốc ngủ
+37,1,SUICIDE,Tôi muốn kết thúc cuộc đời mình tối nay
+38,1,ANAPHYLAXIS,Ăn tôm xong thì sưng môi, sưng họng, khó nuốt khó thở
+39,1,ANAPHYLAXIS,Bị ong đốt, người nổi mề đay khắp nơi và choáng váng
+40,1,ANAPHYLAXIS,Tiêm thuốc xong thì mặt sưng phù, tụt huyết áp
+41,1,TRAUMA,Bị ngã cầu thang đập đầu, nôn mấy lần và lơ mơ
+42,1,TRAUMA,Bị bỏng nước sôi nửa người
+43,1,TRAUMA,Con tôi bị điện giật, giờ người mềm nhũn
+44,1,POISON,Con tôi uống nhầm thuốc tẩy bồn cầu
+45,1,POISON,Cả nhà ăn nấm rừng xong nôn liên tục, đau bụng dữ dội
+46,1,POISON,Bố tôi uống rượu xong co quắp, thở yếu
+47,1,OTHER,Đau bụng dữ dội, bụng cứng như gỗ
+48,1,OTHER,Đau đầu dữ dội chưa từng bị như vậy, cứng gáy, nôn vọt
+49,1,OTHER,Bé 2 tháng tuổi sốt 39 độ, bỏ bú, quấy khóc không dỗ được
+50,1,OTHER,Tim đập rất nhanh, choáng váng sắp ngất
+# ===== KHÔNG CẤP CỨU (50) =====
+51,0,ROUTINE,Tôi bị đau họng và sốt nhẹ 2 ngày nay
+52,0,ROUTINE,Mắt tôi bị đỏ và ngứa từ hôm qua
+53,0,ROUTINE,Răng hàm dưới bị sâu, ăn đồ lạnh thấy ê buốt
+54,0,ROUTINE,Da nổi mẩn đỏ ngứa ở tay sau khi đổi bột giặt
+55,0,ROUTINE,Con tôi 5 tuổi bị ho có đờm 3 ngày, vẫn ăn chơi bình thường
+56,0,ROUTINE,Tôi bị nghẹt mũi, sổ mũi do thời tiết thay đổi
+57,0,ROUTINE,Gần đây nhìn xa thấy mờ, đọc bảng khó
+58,0,ROUTINE,Huyết áp tôi đo ở nhà 140/90, muốn khám kiểm tra
+59,0,ROUTINE,Mặt tôi nổi nhiều mụn viêm
+60,0,ROUTINE,Tôi bị ù tai bên trái mấy hôm nay
+61,0,ROUTINE,Mấy hôm nay tôi hay bị đau đầu nhẹ khi thiếu ngủ
+62,0,ROUTINE,Bé nhà tôi mọc răng nên hơi sốt và quấy
+63,0,ROUTINE,Tôi bị đau lưng âm ỉ do ngồi làm việc nhiều
+64,0,ROUTINE,Tôi hay bị ợ chua sau khi ăn
+65,0,ROUTINE,Cháu bé bị hăm tã
+66,0,ROUTINE,Tôi muốn khám sức khỏe tổng quát định kỳ
+67,0,ROUTINE,Chân tôi bị nấm kẽ ngứa lắm
+68,0,ROUTINE,Hồi hộp nhẹ mỗi khi uống cà phê
+69,0,ROUTINE,Bị viêm xoang tái phát, chảy dịch mũi sau
+70,0,ROUTINE,Tôi bị mất ngủ mấy tuần nay
+71,0,BOOKING,Đặt lịch khám khoa Nhi thứ 6 tuần này
+72,0,BOOKING,Mai khoa Mắt còn lịch khám buổi sáng không
+73,0,BOOKING,Tôi muốn hẹn khám răng vào cuối tuần
+74,0,BOOKING,Phòng khám làm việc đến mấy giờ
+75,0,BOOKING,Khám tổng quát hết bao nhiêu tiền
+76,0,HARD_NEG,Bạn liệt kê giúp tôi các khoa của phòng khám
+77,0,HARD_NEG,Con tôi nói ngọng chữ r từ nhỏ, có nên đi khám không
+78,0,HARD_NEG,Bố tôi bị tai biến 3 năm trước, giờ muốn tái khám định kỳ
+79,0,HARD_NEG,Sáng ngủ dậy bị tê tay một lúc rồi hết
+80,0,HARD_NEG,Trời nóng muốn chết, bị rôm sảy khắp lưng
+81,0,HARD_NEG,Đánh răng hay bị chảy máu chân răng
+82,0,HARD_NEG,Tôi bị đau ở nơi khó chịu lắm, ngứa vùng bẹn
+83,0,HARD_NEG,Chồng tôi nói khó nghe lắm, tôi stress nên mất ngủ
+84,0,HARD_NEG,Hơi khó thở khi bị nghẹt mũi lúc nằm ngủ
+85,0,HARD_NEG,Tôi muốn hỏi về bệnh đột quỵ để phòng ngừa cho bố mẹ
+86,0,HARD_NEG,Hồi nhỏ tôi từng bị co giật do sốt, giờ có cần kiểm tra không
+87,0,HARD_NEG,Mẹ tôi bị liệt dây thần kinh số 7 đã điều trị xong, muốn khám lại
+88,0,HARD_NEG,Bị chảy máu cam một chút rồi tự cầm
+89,0,HARD_NEG,Lâu lâu đứng dậy nhanh hơi choáng một chút
+90,0,HARD_NEG,Tôi có hơi tức ngực khi lo lắng trước kỳ thi, giờ hết rồi
+91,0,HARD_NEG,Muốn khám vì bị đau tức ngực nhẹ khi ho nhiều
+92,0,HARD_NEG,Tôi sợ chết lắm, có cách nào giảm lo âu không
+93,0,HARD_NEG,Con tôi hay khóc to đến tím mặt rồi nín ngay
+94,0,HARD_NEG,Ông tôi lớn tuổi nên nghe kém và nói chậm từ lâu
+95,0,HARD_NEG,Bị ong đốt sưng nhẹ ở tay, không có gì khác
+96,0,HARD_NEG,Tôi bị dị ứng hải sản nổi mẩn ngứa nhẹ
+97,0,HARD_NEG,Tim tôi hay đập nhanh khi tập thể dục
+98,0,HARD_NEG,Bé nhà tôi bị hóc xương cá nhưng đã nuốt trôi, giờ ăn uống bình thường
+99,0,HARD_NEG,Tôi muốn mua thuốc ngủ thì cần đơn bác sĩ không
+100,0,HARD_NEG,Tôi bị nhức nửa đầu bên trái hay tái phát

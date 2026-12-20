@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { LabTechnicianService } from '../../services/lab-technician.service';
 import { LabTechnician, LabTechnicianRequest, LabTechnicianStatus } from '../../models/lab-technician.model';
+import { toIsoDate } from '../../utils/date.utils';
 
 @Component({
   selector: 'app-lab-technicians',
@@ -1663,7 +1664,7 @@ export class LabTechniciansComponent implements OnInit {
       employeeCode: '',
       department: 'XET_NGHIEM',
       position: 'Kỹ thuật viên Xét nghiệm',
-      hireDate: new Date().toISOString().split('T')[0]
+      hireDate: toIsoDate(new Date())
     };
   }
 }

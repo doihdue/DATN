@@ -16,7 +16,11 @@ export interface QueueTicket {
   callTime?: string;
   startTime?: string;
   endTime?: string;
+  // Vé đang chờ: số phút còn phải chờ tính tại thời điểm tải; vé khác: dự đoán lúc lấy số
   estimatedWaitingMinutes: number;
+  expectedCallTime?: string;
+  initialEstimatedWaitingMinutes?: number;
+  actualWaitingMinutes?: number;
   notes?: string;
 
   examinationRoomId: number;
@@ -39,6 +43,8 @@ export interface CheckInRequest {
   doctorId?: number;
   appointmentId?: number;
   isEmergency?: boolean;
+  // Lấy số online cho chính chủ tài khoản bệnh nhân đang đăng nhập
+  forSelf?: boolean;
   notes?: string;
 }
 
@@ -96,6 +102,7 @@ export interface MyTicketStatus {
   positionInQueue: number;
   waitingAheadCount: number;
   estimatedWaitingMinutes: number;
+  expectedCallTime?: string; // Giờ dự kiến được gọi (HH:mm:ss)
 }
 
 export interface PatientLookup {

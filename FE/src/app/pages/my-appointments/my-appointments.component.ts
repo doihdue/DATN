@@ -204,6 +204,7 @@ type AppointmentTab = 'upcoming' | 'history';
     .appt-card.status-pending { border-left-color: var(--warning-solid); }
     .appt-card.status-confirmed { border-left-color: var(--success-solid); }
     .appt-card.status-cancelled { border-left-color: var(--text-light); opacity: .8; }
+    .appt-card.status-no_show { border-left-color: var(--danger-solid, #dc2626); opacity: .85; }
     .appt-date {
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       background: var(--primary-50); border-radius: var(--radius-md); padding: .6rem .25rem; text-align: center;
@@ -229,6 +230,7 @@ type AppointmentTab = 'upcoming' | 'history';
     .pill-checked_in { background: var(--info-bg); color: var(--info-text); border-color: var(--info-border); }
     .pill-completed { background: var(--teal-50); color: var(--teal-700); border-color: var(--teal-100); }
     .pill-cancelled { background: var(--bg-subtle); color: var(--text-muted); border-color: var(--border-color); }
+    .pill-no_show { background: var(--danger-bg); color: var(--danger-text); border-color: var(--danger-border); }
 
     .modal-wide { max-width: 680px; }
     .text-muted { color: var(--text-muted); }
@@ -272,18 +274,29 @@ export class MyAppointmentsComponent implements OnInit {
   readonly upcoming = computed(() =>
     this.appointments()
       .filter(a => a.status === 'PENDING' || a.status === 'CONFIRMED' || a.status === 'CHECKED_IN')
-      // Gần nhất (sớm nhất) ở trên -> xa nhất ở dưới
-      .sort((a, b) => this.sortKey(a).localeCompare(this.sortKey(b)))
+      // Ngày mới nhất (xa nhất) ở trên -> ngày cũ nhất ở dưới
+      .sort((a, b) => this.compareByTime(b, a))
   );
   readonly history = computed(() =>
     this.appointments()
-      .filter(a => a.status === 'COMPLETED' || a.status === 'CANCELLED')
+      .filter(a => a.status === 'COMPLETED' || a.status === 'CANCELLED' || a.status === 'NO_SHOW')
       // Gần hôm nay nhất (mới nhất) ở trên -> xa nhất (cũ nhất) ở dưới
-      .sort((a, b) => this.sortKey(b).localeCompare(this.sortKey(a)))
+      .sort((a, b) => this.compareByTime(b, a))
   );
 
-  private sortKey(a: Appointment): string {
-    return `${a.appointmentDate ?? ''}T${a.estimatedStartTime ?? a.shiftStartTime ?? ''}`;
+  /** So sánh tăng dần theo ngày khám + giờ dự kiến; cùng giờ thì theo số thứ tự đặt lịch. */
+  private compareByTime(a: Appointment, b: Appointment): number {
+    return this.timeValue(a) - this.timeValue(b)
+      || (a.bookingNumber ?? 0) - (b.bookingNumber ?? 0)
+      || a.id - b.id;
+  }
+
+  private timeValue(a: Appointment): number {
+    const [y, m, d] = (a.appointmentDate ?? '').split('-').map(Number);
+    if (!y || !m || !d) return Number.MAX_SAFE_INTEGER; // thiếu ngày -> xếp cuối
+    const [hh = 0, mm = 0, ss = 0] = (a.estimatedStartTime ?? a.shiftStartTime ?? '')
+      .split(':').map(n => Number(n) || 0);
+    return new Date(y, m - 1, d, hh, mm, ss).getTime();
   }
   readonly visibleList = computed(() => this.tab() === 'upcoming' ? this.upcoming() : this.history());
 

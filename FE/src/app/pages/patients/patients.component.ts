@@ -5,6 +5,7 @@ import { PatientService } from '../../services/patient.service';
 import { MedicalRecordService } from '../../services/medical-record.service';
 import { Patient, PatientAccountStatus, PatientRequest } from '../../models/patient.model';
 import { MedicalRecordResponse } from '../../models/medical-record.model';
+import { toIsoDate } from '../../utils/date.utils';
 
 @Component({
   selector: 'app-patients',
@@ -1569,7 +1570,7 @@ export class PatientsComponent implements OnInit {
   private readonly medicalRecordService = inject(MedicalRecordService);
 
   readonly bloodGroups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-  readonly today = new Date().toISOString().split('T')[0];
+  readonly today = toIsoDate(new Date());
 
   patientList = signal<Patient[]>([]);
   loading = signal<boolean>(false);

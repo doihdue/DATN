@@ -29,7 +29,11 @@ public class QueueTicketResponse {
     private LocalTime callTime;
     private LocalTime startTime;
     private LocalTime endTime;
+    // Vé đang chờ: số phút còn phải chờ tính tại thời điểm trả về; vé khác: dự đoán đã lưu
     private Integer estimatedWaitingMinutes;
+    private LocalTime expectedCallTime;          // Giờ dự kiến được gọi (chỉ có với vé đang chờ)
+    private Integer initialEstimatedWaitingMinutes; // Dự đoán đã lưu lúc lấy số
+    private Integer actualWaitingMinutes;        // Thời gian chờ thực tế (sau khi được gọi)
     private String notes;
 
     // Room info

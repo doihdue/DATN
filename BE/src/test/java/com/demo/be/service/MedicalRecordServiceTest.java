@@ -9,7 +9,7 @@ import com.demo.be.exception.BadRequestException;
 import com.demo.be.exception.ResourceNotFoundException;
 import com.demo.be.model.*;
 import com.demo.be.repository.*;
-import com.demo.be.service.impl.MedicalRecordServiceImpl;
+import com.demo.be.service.MedicalRecordService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -42,9 +42,10 @@ class MedicalRecordServiceTest {
     @Mock private SimpMessagingTemplate messagingTemplate;
     @Mock private com.demo.be.service.PdfExportService pdfExportService;
     @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
+    @Mock private com.demo.be.security.AccessGuard accessGuard;
 
     @InjectMocks
-    private MedicalRecordServiceImpl service;
+    private MedicalRecordService service;
 
     private Patient patient;
     private Doctor doctor;
@@ -322,5 +323,29 @@ class MedicalRecordServiceTest {
                 .isInstanceOf(BadRequestException.class);
         assertThatThrownBy(() -> service.findRecordIdForPublicLookup("P101-005", day, "56"))
                 .isInstanceOf(BadRequestException.class);
+    }
+
+    @Test
+    void createMedicalRecord_recordOfAnotherTicket_isRejectedBeforeAnyChange() {
+        QueueTicket otherTicket = QueueTicket.builder().id(99L).ticketNumber("P102-003").build();
+        MedicalRecord otherRecord = MedicalRecord.builder().id(777L).queueTicket(otherTicket).build();
+
+        CreateMedicalRecordRequest request = CreateMedicalRecordRequest.builder()
+                .recordId(777L)
+                .queueTicketId(ticket.getId())
+                .symptoms("Ho")
+                .finalDiagnosis("Viêm họng")
+                .build();
+
+        when(queueTicketRepository.findById(ticket.getId())).thenReturn(Optional.of(ticket));
+        when(medicalRecordRepository.findById(777L)).thenReturn(Optional.of(otherRecord));
+
+        assertThatThrownBy(() -> service.createMedicalRecord(request))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("không thuộc vé khám");
+        // Vé đang khám không bị chuyển sang hoàn tất, hồ sơ của vé khác không bị ghi đè
+        assertThat(ticket.getStatus()).isEqualTo("IN_PROGRESS");
+        verify(queueTicketRepository, never()).save(any());
+        verify(medicalRecordRepository, never()).save(any());
     }
 }

@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, inject, signal, computed } from '@angular/core';
+import { Component, OnInit, OnDestroy, HostListener, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -20,6 +20,18 @@ import { MedicineCategory } from '../../models/medicine-category.model';
 import { QueueTicket, RoomQueueOverview } from '../../models/queue.model';
 import { toIsoDate } from '../../utils/date.utils';
 import { LabService, LabOrder, SendLabOrdersRequest } from '../../models/lab.model';
+
+/** Chuẩn hóa chuỗi để tìm kiếm: chữ thường, bỏ dấu tiếng Việt (đ → d), gộp khoảng trắng. */
+function normalizeSearchText(value: string | null | undefined): string {
+  return (value ?? '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 interface PrescribedItemUI extends PrescriptionItemRequest {
   _medicineName: string;
@@ -78,8 +90,8 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
   height: number | null = null;
   vitalSignsNotes = '';
 
-  // Tính BMI tự động
-  bmi = computed(() => {
+  // Tính BMI tự động theo cân nặng & chiều cao hiện tại
+  bmi(): { val: number; classification: string; badgeClass: string } | null {
     const w = this.weight;
     const h = this.height;
     if (w && h && h > 0) {
@@ -100,7 +112,7 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
       return { val, classification, badgeClass };
     }
     return null;
-  });
+  }
 
   // UC: Lập hồ sơ bệnh án
   symptoms = '';
@@ -316,11 +328,63 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
     }
   }
 
+  resetExaminationForm(): void {
+    this.existingRecordId.set(null);
+    this.patientHistory.set(null);
+    this.bloodPressure = '';
+    this.heartRate = null;
+    this.temperature = null;
+    this.weight = null;
+    this.height = null;
+    this.vitalSignsNotes = '';
+    this.symptoms = '';
+    this.preliminaryDiagnosis = '';
+    this.finalDiagnosis = '';
+    this.icd10Code = '';
+    this.notes = '';
+    this.hasRevisit = false;
+    this.revisitDate = '';
+    this.revisitNotes = '';
+    this.hasPrescription = true;
+    this.prescriptionAdvice = 'Uống thuốc đúng theo hướng dẫn, uống đủ liều và tái khám đúng hẹn.';
+    this.prescribedItems = [];
+    this.labOrders.set([]);
+    this.selectedLabServices.set([]);
+    this.validationErrors = {};
+  }
+
+  hasUnsavedFormInput(): boolean {
+    return !!(
+      this.symptoms.trim() ||
+      this.preliminaryDiagnosis.trim() ||
+      this.finalDiagnosis.trim() ||
+      this.icd10Code.trim() ||
+      this.notes.trim() ||
+      this.bloodPressure.trim() ||
+      this.heartRate !== null ||
+      this.temperature !== null ||
+      this.weight !== null ||
+      this.height !== null ||
+      this.vitalSignsNotes.trim() ||
+      this.prescribedItems.length > 0 ||
+      this.selectedLabServices().length > 0 ||
+      this.hasRevisit
+    );
+  }
+
   selectTicketToExamine(ticket: QueueTicket): void {
     if (ticket.status === 'WAITING') {
       this.showAlert(`Bệnh nhân #${ticket.ticketNumber} chưa được gọi. Hãy gọi số ở màn Gọi khám bệnh để giữ đúng thứ tự hàng đợi.`, 'danger');
       return;
     }
+    const prev = this.currentTicket();
+    if (prev && prev.id !== ticket.id && this.hasUnsavedFormInput()) {
+      const confirmed = confirm(`Bạn đang nhập dở cho ${prev.patientName}. Bỏ phần đang nhập và chuyển?`);
+      if (!confirmed) {
+        return;
+      }
+    }
+    this.resetExaminationForm();
     this.currentTicket.set(ticket);
     this.ticketId.set(ticket.id);
     try {
@@ -328,8 +392,6 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
     } catch {}
     if (ticket.patientId) {
       this.loadPatientHistory(ticket.patientId);
-    } else {
-      this.patientHistory.set(null);
     }
     this.loadExistingRecord(ticket.id);
     this.showQueueDrawer.set(false);
@@ -384,12 +446,20 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
     this.loadingHistory.set(true);
     this.medicalService.getPatientMedicalHistory(patientId).subscribe({
       next: res => {
+        // Bỏ qua phản hồi đến muộn nếu bác sĩ đã chuyển sang bệnh nhân khác
+        if (this.currentTicket()?.patientId !== patientId) {
+          return;
+        }
         if (res.data) {
           this.patientHistory.set(res.data);
         }
         this.loadingHistory.set(false);
       },
-      error: () => this.loadingHistory.set(false)
+      error: () => {
+        if (this.currentTicket()?.patientId === patientId) {
+          this.loadingHistory.set(false);
+        }
+      }
     });
   }
 
@@ -424,19 +494,19 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
   }
 
   filterMedicinesList(): void {
-    const kw = this.medicineSearchKeyword.trim().toLowerCase();
+    const kw = normalizeSearchText(this.medicineSearchKeyword);
     const catId = this.selectedMedicineCategoryId();
-    let list = this.medicinesList();
+    let list = this.medicinesList().filter(m => m.isActive !== false);
 
-    if (catId) {
+    if (catId !== null) {
       list = list.filter(m => m.categoryId === catId);
     }
 
     if (kw) {
       list = list.filter(m =>
-        m.name.toLowerCase().includes(kw) ||
-        (m.code && m.code.toLowerCase().includes(kw)) ||
-        (m.activeIngredient && m.activeIngredient.toLowerCase().includes(kw))
+        normalizeSearchText(m.name).includes(kw) ||
+        normalizeSearchText(m.code).includes(kw) ||
+        normalizeSearchText(m.activeIngredient).includes(kw)
       );
     }
 
@@ -444,23 +514,50 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
   }
 
   onSearchMedicineInput(): void {
-    const kw = this.medicineSearchKeyword.trim();
-    if (!kw && !this.selectedMedicineCategoryId()) {
-      this.filteredMedicines.set(this.medicinesList().slice(0, 10));
-      this.showMedicineDropdown.set(false);
-      return;
-    }
-    this.showMedicineDropdown.set(true);
     this.filterMedicinesList();
+    this.showMedicineDropdown.set(true);
+  }
+
+  openMedicineDropdown(): void {
+    this.filterMedicinesList();
+    this.showMedicineDropdown.set(true);
   }
 
   selectCategoryFilter(catId: number | null): void {
     this.selectedMedicineCategoryId.set(catId);
-    this.showMedicineDropdown.set(true);
     this.filterMedicinesList();
+    this.showMedicineDropdown.set(true);
+  }
+
+  isMedicinePrescribed(medicineId: number): boolean {
+    return this.prescribedItems.some(i => i.medicineId === medicineId);
+  }
+
+  // Đóng dropdown gợi ý thuốc khi click ra ngoài ô tìm kiếm / bộ lọc nhóm thuốc
+  @HostListener('document:click', ['$event'])
+  onDocumentClick(event: MouseEvent): void {
+    if (!this.showMedicineDropdown()) return;
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest('.medicine-search-wrapper')) {
+      this.showMedicineDropdown.set(false);
+    }
+  }
+
+  @HostListener('document:keydown.escape')
+  onEscapeKey(): void {
+    this.showMedicineDropdown.set(false);
   }
 
   selectMedicine(med: Medicine): void {
+    // Không thêm trùng một loại thuốc vào đơn (trùng sẽ làm lỗi danh sách & lưu đơn)
+    if (this.isMedicinePrescribed(med.id)) {
+      this.showAlert(`Thuốc "${med.name}" đã có trong đơn. Vui lòng chỉnh số lượng ở bảng bên dưới.`, 'danger');
+      this.medicineSearchKeyword = '';
+      this.showMedicineDropdown.set(false);
+      this.filterMedicinesList();
+      return;
+    }
+
     // Kiểm tra cảnh báo dị ứng nếu có
     let hasAllergy = false;
     const history = this.patientHistory();
@@ -492,6 +589,7 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
 
     this.medicineSearchKeyword = '';
     this.showMedicineDropdown.set(false);
+    this.filterMedicinesList();
     this.clearFieldError('prescribedItems');
 
     if (hasAllergy) {
@@ -774,14 +872,23 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
   }
 
   filterLabServices(): void {
-    const kw = this.labSearchKeyword.trim().toLowerCase();
+    const kw = normalizeSearchText(this.labSearchKeyword);
     const cat = this.selectedLabCategory();
     const list = this.availableLabServices().filter(s => {
-      const matchKw = !kw || s.serviceName.toLowerCase().includes(kw) || s.serviceCode.toLowerCase().includes(kw);
+      if (s.isActive === false) return false;
+      const matchKw = !kw ||
+        normalizeSearchText(s.serviceName).includes(kw) ||
+        normalizeSearchText(s.serviceCode).includes(kw) ||
+        normalizeSearchText(s.category).includes(kw);
       const matchCat = cat === 'ALL' || s.category === cat;
       return matchKw && matchCat;
     });
     this.filteredLabServices.set(list);
+  }
+
+  clearLabSearch(): void {
+    this.labSearchKeyword = '';
+    this.filterLabServices();
   }
 
   onLabCategoryChange(cat: string): void {
@@ -865,6 +972,10 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
   loadExistingRecord(ticketId: number): void {
     this.medicalService.getMedicalRecordByTicketId(ticketId).subscribe({
       next: res => {
+        // Bỏ qua phản hồi đến muộn nếu bác sĩ đã chuyển sang bệnh nhân khác
+        if (this.currentTicket()?.id !== ticketId) {
+          return;
+        }
         if (res.data) {
           const record = res.data;
           this.existingRecordId.set(record.id);
@@ -888,6 +999,9 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
         }
       },
       error: () => {
+        if (this.currentTicket()?.id !== ticketId) {
+          return;
+        }
         this.existingRecordId.set(null);
         this.labOrders.set([]);
       }
@@ -912,9 +1026,9 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
     this.router.navigate(['/doctor/calling']);
   }
 
-  // Nơi bệnh nhân sang làm: nhóm "Chẩn đoán hình ảnh" ở các phòng CĐHA, còn lại ở phòng xét nghiệm (giống quy tắc backend)
+  // Nơi bệnh nhân sang làm: theo khoa thực hiện của loại xét nghiệm (backend trả về sẵn)
   labRoomOf(service: LabService): string {
-    const department = service.category === 'Chẩn đoán hình ảnh' ? 'CHAN_DOAN_HINH_ANH' : 'XET_NGHIEM';
+    const department = service.department ?? 'XET_NGHIEM';
     const rooms = this.labRooms().filter(r => r.roomType === department);
     return rooms.length ? rooms.map(r => `${r.roomNumber} (${r.roomName})`).join(' hoặc ') : '---';
   }

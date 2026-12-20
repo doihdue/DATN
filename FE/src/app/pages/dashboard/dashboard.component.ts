@@ -1,16 +1,16 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, ElementRef, OnInit, inject, signal, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { DashboardService } from '../../services/dashboard.service';
-import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.model';
+import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '../../models/dashboard.model';
 
 @Component({
   selector: 'app-dashboard',
   standalone: true,
   imports: [CommonModule, FormsModule],
   template: `
-    <div class="dashboard-page">
+    <div class="dashboard-page" #reportRoot>
       <!-- Page Header -->
       <div class="page-header">
         <div class="header-left">
@@ -55,8 +55,12 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
             <i class="bi bi-arrow-clockwise" [class.spin]="isLoading()"></i> Làm mới
           </button>
 
-          <button class="btn btn-primary" (click)="triggerPrint()" title="In / Xuất PDF báo cáo">
-            <i class="bi bi-printer"></i> In Báo Cáo
+          <button class="btn btn-primary" (click)="exportPdf()" [disabled]="isLoading() || isExporting() || !data()" title="Xuất báo cáo ra file PDF">
+            @if (isExporting()) {
+              <i class="bi bi-arrow-repeat spin"></i> Đang xuất...
+            } @else {
+              <i class="bi bi-file-earmark-pdf"></i> Xuất PDF
+            }
           </button>
         </div>
       </div>
@@ -98,8 +102,12 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
             <div class="kpi-info">
               <span class="kpi-label">THỜI GIAN CHỜ TRUNG BÌNH</span>
               <div class="kpi-value-row">
-                <span class="kpi-value num">{{ data()?.avgWaitingMinutes }}</span>
-                <span class="kpi-unit">phút / người</span>
+                @if (data()?.avgWaitingMinutes != null) {
+                  <span class="kpi-value num">{{ data()?.avgWaitingMinutes }}</span>
+                  <span class="kpi-unit">phút / người</span>
+                } @else {
+                  <span class="kpi-value kpi-value-empty">Chưa có dữ liệu</span>
+                }
               </div>
               <div class="kpi-meta">
                 <span class="badge" [ngClass]="getWaitTimeBadgeClass()">
@@ -125,7 +133,27 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
                 <span class="badge badge-danger">
                   <i class="bi bi-x-circle"></i> {{ data()?.cancelledAppointments }} lịch bị huỷ
                 </span>
-                <span class="meta-note">Tổng: {{ data()?.totalAppointments }} lịch hẹn</span>
+                <span class="meta-note">Trên {{ data()?.dueAppointments ?? 0 }} lịch đã đến hạn</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Card: Tỷ Lệ Quá Hẹn (đặt lịch nhưng không đến khám) -->
+          <div class="kpi-card card-amber">
+            <div class="kpi-icon-wrap bg-amber-subtle text-amber">
+              <i class="bi bi-calendar2-minus-fill"></i>
+            </div>
+            <div class="kpi-info">
+              <span class="kpi-label">TỶ LỆ QUÁ HẸN</span>
+              <div class="kpi-value-row">
+                <span class="kpi-value num text-amber">{{ data()?.noShowRate ?? 0 }}%</span>
+                <span class="kpi-unit">không đến khám</span>
+              </div>
+              <div class="kpi-meta">
+                <span class="badge badge-warning">
+                  <i class="bi bi-person-x"></i> {{ data()?.noShowAppointments ?? 0 }} lịch quá hẹn
+                </span>
+                <span class="meta-note">Trên {{ data()?.dueAppointments ?? 0 }} lịch đã đến hạn</span>
               </div>
             </div>
           </div>
@@ -151,6 +179,57 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
           </div>
         </div>
 
+        <!-- Độ chính xác dự đoán thời gian chờ -->
+        @if (data()?.waitPredictionAccuracy; as acc) {
+          <div class="card-box accuracy-card">
+            <div class="card-box-header">
+              <div class="card-box-title">
+                <i class="bi bi-bullseye text-primary"></i>
+                Độ Chính Xác Dự Đoán Thời Gian Chờ
+              </div>
+              <span class="date-range-badge">{{ acc.sampleCount }} lượt đã được gọi</span>
+            </div>
+            <div class="card-box-body">
+              @if (acc.sampleCount === 0) {
+                <p class="meta-note mb-0">Chưa có lượt nào được gọi trong khoảng thời gian này để so sánh dự đoán với thực tế.</p>
+              } @else {
+                <div class="accuracy-grid">
+                  <div class="accuracy-item">
+                    <span class="accuracy-label">Sai số trung bình (MAE)</span>
+                    <span class="accuracy-value num">{{ acc.meanAbsoluteError }} <small>phút</small></span>
+                    <span class="meta-note">Dự đoán lúc lấy số so với lúc được gọi</span>
+                  </div>
+                  <div class="accuracy-item">
+                    <span class="accuracy-label">Công thức cũ (MAE)</span>
+                    @if (acc.baselineMeanAbsoluteError != null) {
+                      <span class="accuracy-value num">{{ acc.baselineMeanAbsoluteError }} <small>phút</small></span>
+                      <span class="meta-note" [class.text-success]="getAccuracyImprovement(acc) > 0">
+                        @if (getAccuracyImprovement(acc) > 0) {
+                          Mô hình mới giảm sai số {{ getAccuracyImprovement(acc) }}%
+                        } @else {
+                          Số người chờ × thời gian khám cấu hình
+                        }
+                      </span>
+                    } @else {
+                      <span class="accuracy-value num">--</span>
+                    }
+                  </div>
+                  <div class="accuracy-item">
+                    <span class="accuracy-label">Sai lệch trung bình</span>
+                    <span class="accuracy-value num">{{ acc.meanError > 0 ? '+' : '' }}{{ acc.meanError }} <small>phút</small></span>
+                    <span class="meta-note">{{ getBiasText(acc) }}</span>
+                  </div>
+                  <div class="accuracy-item">
+                    <span class="accuracy-label">Trong ngưỡng ±{{ acc.toleranceMinutes }} phút</span>
+                    <span class="accuracy-value num">{{ acc.withinToleranceRate }}%</span>
+                    <span class="meta-note">Tỷ lệ lượt dự đoán sát thực tế</span>
+                  </div>
+                </div>
+              }
+            </div>
+          </div>
+        }
+
         <!-- Charts and Breakdown Grid -->
         <div class="analytics-grid">
           <!-- Left: Daily Volume & Wait Chart -->
@@ -168,34 +247,45 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
               <div class="chart-legend">
                 <span class="legend-item"><span class="legend-box bar-color"></span> Số ca đã khám hoàn tất</span>
                 <span class="legend-item"><span class="legend-box wait-color"></span> Thời gian chờ TB (phút)</span>
+                @if (selectedPeriod() === 'MONTH') {
+                  <span class="legend-scroll-hint text-muted ms-auto">
+                    <i class="bi bi-arrows-expand-vertical"></i> Cuộn ngang để xem tất cả 30 ngày
+                  </span>
+                }
               </div>
 
               <!-- CSS / SVG Bar Chart Representation -->
-              <div class="bar-chart-container">
-                @for (d of data()?.dailyStats; track d.date) {
-                  <div class="bar-column">
-                    <div class="bar-metric-top">
-                      <span class="wait-pill" title="Chờ TB: {{ d.avgWaitingMinutes }} phút">
-                        {{ d.avgWaitingMinutes }}p
-                      </span>
-                    </div>
+              <div class="chart-scroll-wrapper" [class.period-month]="selectedPeriod() === 'MONTH'">
+                <div class="bar-chart-container" [class.container-month]="selectedPeriod() === 'MONTH'">
+                  @for (d of data()?.dailyStats; track d.date) {
+                    <div class="bar-column" [class.column-month]="selectedPeriod() === 'MONTH'">
+                      <div class="bar-metric-top">
+                        @if (d.avgWaitingMinutes != null) {
+                          <span class="wait-pill" title="Chờ TB: {{ d.avgWaitingMinutes }} phút">
+                            {{ d.avgWaitingMinutes }}p
+                          </span>
+                        }
+                      </div>
 
-                    <div class="bar-track">
-                      <div
-                        class="bar-fill"
-                        [style.height.%]="getBarHeightPercent(d.completedExaminations)"
-                        [title]="d.completedExaminations + ' ca hoàn tất'"
-                      >
-                        <span class="bar-val-inside">{{ d.completedExaminations }}</span>
+                      <div class="bar-track">
+                        @if (d.completedExaminations > 0) {
+                          <div
+                            class="bar-fill"
+                            [style.height.%]="getBarHeightPercent(d.completedExaminations)"
+                            [title]="d.completedExaminations + ' ca hoàn tất'"
+                          >
+                            <span class="bar-val-inside">{{ d.completedExaminations }}</span>
+                          </div>
+                        }
+                      </div>
+
+                      <div class="bar-label-group">
+                        <span class="bar-dow">{{ formatDayOfWeek(d.dayOfWeek) }}</span>
+                        <span class="bar-date">{{ d.date | date:'dd/MM' }}</span>
                       </div>
                     </div>
-
-                    <div class="bar-label-group">
-                      <span class="bar-dow">{{ d.dayOfWeek }}</span>
-                      <span class="bar-date">{{ d.date | date:'dd/MM' }}</span>
-                    </div>
-                  </div>
-                }
+                  }
+                </div>
               </div>
             </div>
           </div>
@@ -305,6 +395,8 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
                     Thời gian chờ đang cao hơn mức khuyến nghị (>25p). Cần điều phối thêm bác sĩ hoặc tăng tốc khâu tiếp đón tại sảnh.
                   } @else if ((data()?.cancellationRate ?? 0) > 15) {
                     Tỷ lệ huỷ lịch hẹn ở mức cao (>15%). Nên kích hoạt hệ thống nhắc lịch hẹn qua Email/SMS trước 2 tiếng.
+                  } @else if ((data()?.noShowRate ?? 0) > 10) {
+                    Tỷ lệ bệnh nhân đặt lịch nhưng không đến khám ở mức cao (>10%). Nên gọi điện/nhắn tin xác nhận trước ngày khám.
                   } @else {
                     Hiệu suất vận hành phòng khám đang ở trạng thái tốt. Thời gian chờ và tỷ lệ huỷ duy trì trong ngưỡng an toàn.
                   }
@@ -332,7 +424,7 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
                   <tr>
                     <th>Mã &amp; Phòng Khám</th>
                     <th>Vị Trí</th>
-                    <th>Bác Sĩ Phụ Trách</th>
+                    <th>Bác Sĩ Đang Trực</th>
                     <th class="text-center">Tổng Vé Cấp</th>
                     <th class="text-center">Đã Khám Xong</th>
                     <th class="text-center">Đang Chờ Hôm Nay</th>
@@ -355,7 +447,12 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
                       <td>
                         <div class="doc-cell">
                           <i class="bi bi-person-badge text-primary"></i>
-                          <span>{{ r.activeDoctorName }}</span>
+                          <div class="doc-info">
+                            <span>{{ r.activeDoctorName }}</span>
+                            @if (r.specialtyName) {
+                              <span class="doc-specialty">{{ r.specialtyName }}</span>
+                            }
+                          </div>
                         </div>
                       </td>
                       <td class="text-center font-bold">
@@ -372,14 +469,18 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
                         }
                       </td>
                       <td class="text-center">
-                        <span
-                          class="wait-time-tag"
-                          [class.fast]="r.avgWaitingMinutes <= 15"
-                          [class.medium]="r.avgWaitingMinutes > 15 && r.avgWaitingMinutes <= 30"
-                          [class.slow]="r.avgWaitingMinutes > 30"
-                        >
-                          {{ r.avgWaitingMinutes }} phút
-                        </span>
+                        @if (r.avgWaitingMinutes != null) {
+                          <span
+                            class="wait-time-tag"
+                            [class.fast]="r.avgWaitingMinutes <= 15"
+                            [class.medium]="r.avgWaitingMinutes > 15 && r.avgWaitingMinutes <= 30"
+                            [class.slow]="r.avgWaitingMinutes > 30"
+                          >
+                            {{ r.avgWaitingMinutes }} phút
+                          </span>
+                        } @else {
+                          <span class="wait-time-tag no-data">Chưa có dữ liệu</span>
+                        }
                       </td>
                       <td>
                         <div class="utilization-cell">
@@ -516,9 +617,21 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
     /* KPI Cards Grid */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 1.25rem;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 1rem;
       margin-bottom: 1.75rem;
+    }
+
+    @media (max-width: 1280px) {
+      .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 860px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 540px) {
+      .kpi-grid { grid-template-columns: 1fr; }
     }
 
     .kpi-card {
@@ -526,10 +639,11 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
       border-radius: var(--radius-md);
       border: 1px solid var(--border-color);
       box-shadow: var(--shadow-sm);
-      padding: 1.25rem;
+      padding: 1.1rem 1rem;
       display: flex;
       align-items: flex-start;
-      gap: 1.15rem;
+      gap: 0.85rem;
+      min-width: 0;
       transition: transform 0.15s ease, box-shadow 0.15s ease;
     }
 
@@ -539,13 +653,13 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
     }
 
     .kpi-icon-wrap {
-      width: 52px;
-      height: 52px;
+      width: 44px;
+      height: 44px;
       border-radius: var(--radius-sm);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 1.6rem;
+      font-size: 1.35rem;
       flex-shrink: 0;
     }
 
@@ -562,35 +676,48 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
     .text-rose { color: #e11d48; }
 
     .bg-purple-subtle { background: #ede9fe; }
+
+    .bg-neutral-subtle { background: var(--bg-subtle); }
+    .text-neutral { color: var(--text-muted); }
     .text-purple { color: #7c3aed; }
 
     .kpi-info {
       flex: 1;
+      min-width: 0;
       display: flex;
       flex-direction: column;
     }
 
     .kpi-label {
-      font-size: 0.75rem;
+      font-size: 0.7rem;
       font-weight: 800;
       color: var(--text-muted);
-      letter-spacing: 0.05em;
+      letter-spacing: 0.04em;
       margin-bottom: 0.25rem;
     }
 
     .kpi-value-row {
       display: flex;
       align-items: baseline;
-      gap: 0.4rem;
+      flex-wrap: wrap;
+      gap: 0.15rem 0.4rem;
       margin-bottom: 0.5rem;
     }
 
     .kpi-value {
-      font-size: 2rem;
+      font-size: 1.75rem;
       font-weight: 900;
       color: var(--text-main);
       line-height: 1;
       letter-spacing: -0.02em;
+    }
+
+    .kpi-value-empty {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      letter-spacing: 0;
+      line-height: 1.6;
     }
 
     .kpi-unit {
@@ -655,6 +782,47 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
       padding: 1.25rem;
     }
 
+    .accuracy-card {
+      margin-bottom: 1.5rem;
+    }
+
+    .accuracy-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1rem;
+    }
+
+    @media (max-width: 900px) {
+      .accuracy-grid {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    .accuracy-item {
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+
+    .accuracy-label {
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    .accuracy-value {
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: var(--text-main);
+    }
+
+    .accuracy-value small {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
     .date-range-badge {
       font-size: 0.775rem;
       font-weight: 700;
@@ -689,6 +857,39 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
     .bar-color { background-color: var(--primary-600); }
     .wait-color { background-color: #f59e0b; }
 
+    .legend-scroll-hint {
+      font-size: 0.775rem;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      color: var(--primary-600);
+      background: var(--primary-50);
+      padding: 0.15rem 0.5rem;
+      border-radius: var(--radius-xs);
+      border: 1px solid var(--primary-200);
+    }
+
+    .chart-scroll-wrapper {
+      width: 100%;
+      overflow-x: auto;
+      overflow-y: hidden;
+      padding-bottom: 8px;
+
+      /* Thanh cuộn ngang thanh mảnh */
+      &::-webkit-scrollbar {
+        height: 6px;
+      }
+      &::-webkit-scrollbar-track {
+        background: #f1f5f9;
+        border-radius: 4px;
+      }
+      &::-webkit-scrollbar-thumb {
+        background: #cbd5e1;
+        border-radius: 4px;
+        &:hover { background: #94a3b8; }
+      }
+    }
+
     .bar-chart-container {
       display: flex;
       align-items: flex-end;
@@ -697,6 +898,12 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
       padding-top: 1.5rem;
       padding-bottom: 0.5rem;
       border-bottom: 1px solid var(--border-color);
+      width: 100%;
+
+      &.container-month {
+        min-width: 1300px;
+        gap: 0.5rem;
+      }
     }
 
     .bar-column {
@@ -705,6 +912,11 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
       flex-direction: column;
       align-items: center;
       height: 100%;
+      min-width: 0;
+
+      &.column-month {
+        min-width: 36px;
+      }
     }
 
     .bar-metric-top {
@@ -902,6 +1114,9 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
       color: var(--text-main);
     }
 
+    .doc-info { display: flex; flex-direction: column; line-height: 1.3; }
+    .doc-specialty { font-size: 0.75rem; color: var(--text-muted); }
+
     .wait-time-tag {
       font-size: 0.8rem;
       font-weight: 800;
@@ -919,6 +1134,13 @@ import { DashboardOverview, DailyStat, RoomStat } from '../../models/dashboard.m
       background: #fef3c7;
       color: #b45309;
       border: 1px solid #fde68a;
+    }
+
+    .wait-time-tag.no-data {
+      background: var(--bg-subtle);
+      color: var(--text-muted);
+      border: 1px solid var(--border-color);
+      font-weight: 600;
     }
 
     .wait-time-tag.slow {
@@ -1002,6 +1224,8 @@ export class DashboardComponent implements OnInit {
 
   readonly selectedPeriod = signal<'TODAY' | 'WEEK' | 'MONTH'>('WEEK');
   readonly isLoading = signal(false);
+  readonly isExporting = signal(false);
+  private readonly reportRoot = viewChild<ElementRef<HTMLElement>>('reportRoot');
   readonly data = signal<DashboardOverview | null>(null);
 
   ngOnInit(): void {
@@ -1011,6 +1235,30 @@ export class DashboardComponent implements OnInit {
   changePeriod(p: 'TODAY' | 'WEEK' | 'MONTH'): void {
     this.selectedPeriod.set(p);
     this.loadData();
+    if (p === 'MONTH') {
+      setTimeout(() => {
+        const el = document.querySelector('.chart-scroll-wrapper');
+        if (el) {
+          el.scrollLeft = el.scrollWidth;
+        }
+      }, 300);
+    }
+  }
+
+  formatDayOfWeek(dow: string | undefined): string {
+    if (!dow) return '';
+    if (this.selectedPeriod() !== 'MONTH') {
+      return dow;
+    }
+    const lower = dow.toLowerCase().trim();
+    if (lower.includes('chủ') || lower.includes('cn')) return 'CN';
+    if (lower.includes('2')) return 'T2';
+    if (lower.includes('3')) return 'T3';
+    if (lower.includes('4')) return 'T4';
+    if (lower.includes('5')) return 'T5';
+    if (lower.includes('6')) return 'T6';
+    if (lower.includes('7')) return 'T7';
+    return dow.substring(0, 3);
   }
 
   loadData(): void {
@@ -1028,41 +1276,131 @@ export class DashboardComponent implements OnInit {
     });
   }
 
-  triggerPrint(): void {
-    window.print();
+  async exportPdf(): Promise<void> {
+    const root = this.reportRoot()?.nativeElement;
+    if (!root || this.isExporting()) return;
+    this.isExporting.set(true);
+
+    try {
+      const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
+        import('html2canvas'),
+        import('jspdf')
+      ]);
+
+      const canvas = await html2canvas(root, {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        windowWidth: 1400,
+        onclone: (doc) => {
+          // Ẩn các nút thao tác, bỏ cuộn ngang để biểu đồ hiển thị đủ trong PDF
+          doc.querySelectorAll<HTMLElement>('.header-actions, .legend-scroll-hint')
+            .forEach(el => el.style.display = 'none');
+          doc.querySelectorAll<HTMLElement>('.chart-scroll-wrapper, .table-responsive')
+            .forEach(el => el.style.overflow = 'visible');
+          doc.querySelectorAll<HTMLElement>('.container-month')
+            .forEach(el => { el.style.minWidth = '0'; el.style.gap = '2px'; });
+          doc.querySelectorAll<HTMLElement>('.column-month')
+            .forEach(el => el.style.minWidth = '0');
+          doc.querySelectorAll<HTMLElement>('.column-month .bar-dow')
+            .forEach(el => el.style.fontSize = '0.6rem');
+          doc.querySelectorAll<HTMLElement>('.column-month .bar-date, .column-month .wait-pill')
+            .forEach(el => el.style.fontSize = '0.55rem');
+        }
+      });
+
+      const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const margin = 8;
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const contentWidth = pageWidth - margin * 2;
+      const contentHeight = pageHeight - margin * 2;
+
+      // Số pixel canvas tương ứng với chiều cao 1 trang
+      const pxPerMm = canvas.width / contentWidth;
+      const pageHeightPx = Math.floor(contentHeight * pxPerMm);
+
+      let offsetY = 0;
+      let pageIndex = 0;
+      while (offsetY < canvas.height) {
+        const sliceHeight = Math.min(pageHeightPx, canvas.height - offsetY);
+        const pageCanvas = document.createElement('canvas');
+        pageCanvas.width = canvas.width;
+        pageCanvas.height = sliceHeight;
+        const ctx = pageCanvas.getContext('2d')!;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+        ctx.drawImage(canvas, 0, offsetY, canvas.width, sliceHeight, 0, 0, canvas.width, sliceHeight);
+
+        if (pageIndex > 0) pdf.addPage();
+        pdf.addImage(pageCanvas.toDataURL('image/jpeg', 0.92), 'JPEG',
+          margin, margin, contentWidth, sliceHeight / pxPerMm);
+
+        offsetY += sliceHeight;
+        pageIndex++;
+      }
+
+      const periodLabel = { TODAY: 'hom-nay', WEEK: '7-ngay', MONTH: '30-ngay' }[this.selectedPeriod()];
+      const now = new Date();
+      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+      pdf.save(`bao-cao-thong-ke-${periodLabel}-${stamp}.pdf`);
+    } catch (err) {
+      console.error('Xuất PDF thất bại', err);
+      alert('Không thể xuất file PDF. Vui lòng thử lại.');
+    } finally {
+      this.isExporting.set(false);
+    }
   }
 
   // Helper methods for metrics
   getWaitTimeCardClass(): string {
-    const val = this.data()?.avgWaitingMinutes ?? 0;
+    const val = this.data()?.avgWaitingMinutes;
+    if (val == null) return 'card-neutral';
     if (val <= 15) return 'card-emerald';
     if (val <= 30) return 'card-amber';
     return 'card-rose';
   }
 
   getWaitTimeIconClass(): string {
-    const val = this.data()?.avgWaitingMinutes ?? 0;
+    const val = this.data()?.avgWaitingMinutes;
+    if (val == null) return 'bg-neutral-subtle text-neutral';
     if (val <= 15) return 'bg-emerald-subtle text-emerald';
     if (val <= 30) return 'bg-amber-subtle text-amber';
     return 'bg-rose-subtle text-rose';
   }
 
   getWaitTimeBadgeClass(): string {
-    const val = this.data()?.avgWaitingMinutes ?? 0;
+    const val = this.data()?.avgWaitingMinutes;
+    if (val == null) return 'badge-skipped';
     if (val <= 15) return 'badge-success';
     if (val <= 30) return 'badge-warning';
     return 'badge-danger';
   }
 
   getWaitTimeBadgeIcon(): string {
-    const val = this.data()?.avgWaitingMinutes ?? 0;
+    const val = this.data()?.avgWaitingMinutes;
+    if (val == null) return 'bi-dash-circle';
     if (val <= 15) return 'bi-lightning-charge-fill';
     if (val <= 30) return 'bi-check-circle-fill';
     return 'bi-exclamation-triangle-fill';
   }
 
+  getBiasText(acc: WaitPredictionAccuracy): string {
+    if (acc.meanError > 0) return 'Có xu hướng dự đoán dư';
+    if (acc.meanError < 0) return 'Có xu hướng dự đoán thiếu';
+    return 'Không lệch';
+  }
+
+  // % giảm sai số so với công thức cũ
+  getAccuracyImprovement(acc: WaitPredictionAccuracy): number {
+    const base = acc.baselineMeanAbsoluteError;
+    if (!base || base <= 0) return 0;
+    return Math.round(((base - acc.meanAbsoluteError) / base) * 100);
+  }
+
   getWaitTimeAssessmentText(): string {
-    const val = this.data()?.avgWaitingMinutes ?? 0;
+    const val = this.data()?.avgWaitingMinutes;
+    if (val == null) return 'Chưa có lượt chờ';
     if (val <= 15) return 'Tối ưu nhanh (≤15p)';
     if (val <= 30) return 'Chuẩn y tế (15-30p)';
     return 'Cần giảm tải (>30p)';
@@ -1080,10 +1418,11 @@ export class DashboardComponent implements OnInit {
   }
 
   getBarHeightPercent(count: number): number {
+    if (count <= 0) return 0;
     const list = this.data()?.dailyStats ?? [];
-    if (list.length === 0) return 10;
+    if (list.length === 0) return 0;
     const max = Math.max(...list.map(d => d.completedExaminations), 1);
     const pct = Math.round((count / max) * 100);
-    return Math.max(pct, 12); // minimum height so it's visible
+    return Math.max(pct, 14); // Chiều cao tối thiểu khi có ca khám
   }
 }
