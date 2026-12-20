@@ -34,14 +34,14 @@ interface RoomTypeOption {
         <div class="search-box">
           <i class="bi bi-search"></i>
           <input type="text" class="search-input" placeholder="Tìm theo số phòng, tên phòng"
-                 [ngModel]="keyword()" (ngModelChange)="keyword.set($event)" />
+                 [ngModel]="keyword()" (ngModelChange)="onKeywordChange($event)" />
         </div>
         <div class="type-tabs">
-          <button type="button" class="type-tab" [class.active]="typeFilter() === 'ALL'" (click)="typeFilter.set('ALL')">
+          <button type="button" class="type-tab" [class.active]="typeFilter() === 'ALL'" (click)="setTypeFilter('ALL')">
             Tất cả <span class="count">{{ rooms().length }}</span>
           </button>
           @for (t of roomTypes; track t.value) {
-            <button type="button" class="type-tab" [class.active]="typeFilter() === t.value" (click)="typeFilter.set(t.value)">
+            <button type="button" class="type-tab" [class.active]="typeFilter() === t.value" (click)="setTypeFilter(t.value)">
               {{ t.label }} <span class="count">{{ countByType(t.value) }}</span>
             </button>
           }
@@ -75,7 +75,7 @@ interface RoomTypeOption {
                 </tr>
               </thead>
               <tbody>
-                @for (room of filteredRooms(); track room.id) {
+                @for (room of paginatedRooms(); track room.id) {
                   <tr>
                     <td><strong>{{ room.roomNumber }}</strong></td>
                     <td>{{ room.roomName || '—' }}</td>
@@ -106,6 +106,43 @@ interface RoomTypeOption {
                 }
               </tbody>
             </table>
+          </div>
+
+          <!-- Phân trang -->
+          <div class="pagination-footer">
+            <div class="pagination-info">
+              <span>
+                Hiển thị <strong>{{ startIndex() }} - {{ endIndex() }}</strong> trên tổng số <strong>{{ filteredRooms().length }}</strong> phòng
+              </span>
+              <div class="page-size-selector">
+                <label for="roomPageSize">Số dòng/trang:</label>
+                <select id="roomPageSize" class="form-select-sm" [ngModel]="pageSize()" (ngModelChange)="onPageSizeChange($event)">
+                  @for (opt of pageSizeOptions; track opt) {
+                    <option [ngValue]="opt">{{ opt }}</option>
+                  }
+                </select>
+              </div>
+            </div>
+
+            <div class="pagination-controls">
+              <button class="btn-page btn-page-nav" [disabled]="currentPage() === 1" (click)="goToPage(1)" title="Về trang đầu tiên">
+                <i class="bi bi-chevron-double-left"></i>
+              </button>
+              <button class="btn-page btn-page-nav" [disabled]="currentPage() === 1" (click)="goToPage(currentPage() - 1)" title="Trang trước">
+                <i class="bi bi-chevron-left"></i> Trước
+              </button>
+              <div class="page-numbers-group">
+                @for (p of pagesList(); track p) {
+                  <button class="btn-page" [class.active]="currentPage() === p" (click)="goToPage(p)">{{ p }}</button>
+                }
+              </div>
+              <button class="btn-page btn-page-nav" [disabled]="currentPage() === totalPages()" (click)="goToPage(currentPage() + 1)" title="Trang sau">
+                Sau <i class="bi bi-chevron-right"></i>
+              </button>
+              <button class="btn-page btn-page-nav" [disabled]="currentPage() === totalPages()" (click)="goToPage(totalPages())" title="Đến trang cuối cùng">
+                <i class="bi bi-chevron-double-right"></i>
+              </button>
+            </div>
           </div>
         }
       </div>
@@ -373,6 +410,95 @@ interface RoomTypeOption {
     .btn-action-delete:hover:not(:disabled) { background: #fef2f2; }
     .btn-action:disabled { opacity: 0.35; cursor: not-allowed; }
 
+    /* Phân trang (cùng kiểu các màn quản lý khác) */
+    .pagination-footer {
+      padding: 1rem 1.35rem;
+      border-top: 1.5px solid #f1f5f9;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 1rem;
+    }
+
+    .pagination-info {
+      display: flex;
+      align-items: center;
+      gap: 1.5rem;
+      font-size: 0.88rem;
+      color: #475569;
+      flex-wrap: wrap;
+    }
+
+    .pagination-info strong { color: #0f172a; }
+
+    .page-size-selector {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.85rem;
+    }
+
+    .form-select-sm {
+      padding: 0.35rem 0.65rem;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 6px;
+      color: #0f172a;
+      font-weight: 700;
+      background: #ffffff;
+    }
+
+    .pagination-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+
+    .btn-page {
+      min-width: 34px;
+      height: 34px;
+      padding: 0 0.5rem;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      background: #ffffff;
+      color: #334155;
+      font-weight: 700;
+      font-size: 0.85rem;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .btn-page:hover:not(:disabled) {
+      background: var(--primary-50);
+      border-color: var(--primary-600);
+      color: var(--primary-600);
+    }
+
+    .btn-page.active {
+      background: var(--primary-600);
+      border-color: var(--primary-600);
+      color: #ffffff;
+    }
+
+    .btn-page:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      background: #f8fafc;
+      border-color: #e2e8f0;
+    }
+
+    .btn-page-nav {
+      gap: 0.25rem;
+      padding: 0 0.75rem;
+    }
+
+    .page-numbers-group {
+      display: flex;
+      gap: 0.3rem;
+    }
+
     .state-box {
       padding: 3rem 1rem;
       text-align: center;
@@ -550,6 +676,35 @@ export class RoomsComponent implements OnInit {
       (!q || r.roomNumber.toLowerCase().includes(q) || (r.roomName || '').toLowerCase().includes(q)));
   });
 
+  // Phân trang
+  readonly currentPage = signal(1);
+  readonly pageSize = signal(10);
+  readonly pageSizeOptions = [5, 10, 15, 20];
+
+  readonly totalPages = computed(() => Math.max(1, Math.ceil(this.filteredRooms().length / this.pageSize())));
+
+  readonly paginatedRooms = computed(() => {
+    const start = (this.currentPage() - 1) * this.pageSize();
+    return this.filteredRooms().slice(start, start + this.pageSize());
+  });
+
+  readonly startIndex = computed(() =>
+    this.filteredRooms().length === 0 ? 0 : (this.currentPage() - 1) * this.pageSize() + 1);
+
+  readonly endIndex = computed(() => Math.min(this.currentPage() * this.pageSize(), this.filteredRooms().length));
+
+  // Tối đa 5 nút số trang quanh trang hiện tại
+  readonly pagesList = computed(() => {
+    const total = this.totalPages();
+    const maxVisible = 5;
+    let start = Math.max(1, this.currentPage() - Math.floor(maxVisible / 2));
+    const end = Math.min(total, start + maxVisible - 1);
+    start = Math.max(1, Math.min(start, end - maxVisible + 1));
+    const pages: number[] = [];
+    for (let i = start; i <= end; i++) pages.push(i);
+    return pages;
+  });
+
   // Phòng đang được dùng thì khoá ô loại phòng (backend cũng chặn)
   readonly typeLocked = computed(() => !!this.editingRoom()?.inUse);
 
@@ -569,6 +724,34 @@ export class RoomsComponent implements OnInit {
         this.showAlert(err.error?.message || 'Không tải được danh sách phòng', 'error');
       }
     });
+  }
+
+  onKeywordChange(value: string): void {
+    this.keyword.set(value);
+    this.currentPage.set(1);
+  }
+
+  setTypeFilter(type: RoomType | 'ALL'): void {
+    this.typeFilter.set(type);
+    this.currentPage.set(1);
+  }
+
+  goToPage(page: number): void {
+    if (page >= 1 && page <= this.totalPages()) {
+      this.currentPage.set(page);
+    }
+  }
+
+  onPageSizeChange(size: number): void {
+    this.pageSize.set(Number(size));
+    this.currentPage.set(1);
+  }
+
+  // Sau khi xoá, trang hiện tại có thể không còn dòng nào
+  private clampPage(): void {
+    if (this.currentPage() > this.totalPages()) {
+      this.currentPage.set(this.totalPages());
+    }
   }
 
   countByType(type: RoomType): number {
@@ -658,6 +841,7 @@ export class RoomsComponent implements OnInit {
         this.saving.set(false);
         this.deletingRoom.set(null);
         this.rooms.update(list => list.filter(r => r.id !== room.id));
+        this.clampPage();
         this.showAlert('Đã xoá phòng ' + room.roomNumber, 'success');
       },
       error: err => {
