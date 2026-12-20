@@ -1,5 +1,6 @@
 package com.demo.be.service;
 
+import com.demo.be.realtime.RealtimeBroadcast;
 import com.demo.be.dto.request.CreateMedicalRecordRequest;
 import com.demo.be.dto.request.PrescriptionItemRequest;
 import com.demo.be.dto.response.MedicalRecordResponse;
@@ -132,12 +133,9 @@ public class MedicalRecordService {
             }
             queueTicketRepository.save(queueTicket);
 
-            // Bắn WebSocket thông báo tới bảng TV và các màn hình điều phối
-            try {
-                messagingTemplate.convertAndSend("/topic/queue", "TICKET_COMPLETED");
-            } catch (Exception e) {
-                log.warn("Không thể gửi websocket event: {}", e.getMessage());
-            }
+            // Thông báo thời gian thực tới bảng TV và các màn hình điều phối (gửi sau khi commit)
+            RealtimeBroadcast.send(messagingTemplate, RealtimeBroadcast.LEGACY_QUEUE_TOPIC, "TICKET_COMPLETED");
+            RealtimeBroadcast.ticketEvent(messagingTemplate, "TICKET_COMPLETED", queueTicket, "Hoàn tất khám");
         }
 
         // 3. Khởi tạo hoặc Cập nhật Hồ sơ bệnh án (hỗ trợ Pha 2 hoàn tất ca khám)

@@ -1,5 +1,7 @@
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { Subscription, debounceTime, filter } from 'rxjs';
+import { RealtimeService, REALTIME_TOPICS, QueueEvent, LabEvent } from '../../services/realtime.service';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { QueueService } from '../../services/queue.service';
@@ -1430,6 +1432,20 @@ import { toIsoDate } from '../../utils/date.utils';
   `]
 })
 export class QueueTrackingComponent implements OnInit, OnDestroy {
+  // Cập nhật thời gian thực qua WebSocket; polling chỉ chạy dự phòng (khi mất kết nối, hoặc tối đa 30 giây/lần)
+  private readonly realtime = inject(RealtimeService);
+  private readonly realtimeSubs: Subscription[] = [];
+  private lastRealtimeSync = 0;
+
+  private shouldPollFallback(): boolean {
+    if (this.realtime.connected() && Date.now() - this.lastRealtimeSync < 30000) {
+      return false;
+    }
+    this.lastRealtimeSync = Date.now();
+    return true;
+  }
+
+
   private readonly queueService = inject(QueueService);
   private readonly scheduleService = inject(ScheduleService);
   private readonly medicalRecordService = inject(MedicalRecordService);
@@ -1614,13 +1630,34 @@ export class QueueTrackingComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.stopAutoRefresh();
+    this.realtimeSubs.forEach(s => s.unsubscribe());
+  }
+
+  // Phòng của phiếu có thay đổi (gọi số, người phía trước khám xong...) thì tải lại phiếu ngay
+  private watchRealtime(): void {
+    if (this.realtimeSubs.length) return;
+    this.realtimeSubs.push(this.realtime.watch<QueueEvent>(REALTIME_TOPICS.clinic)
+      .pipe(
+        filter(e => {
+          const t = this.ticketResult();
+          return !!t && e?.roomId === t.roomId && t.status !== 'COMPLETED' && t.status !== 'CANCELLED';
+        }),
+        debounceTime(300)
+      )
+      .subscribe(() => {
+        this.lastRealtimeSync = Date.now();
+        this.silentRefresh();
+      }));
   }
 
   private syncAutoRefresh(): void {
+    if (this.ticketResult()) this.watchRealtime();
     const status = this.ticketResult()?.status;
     if (status === 'WAITING' || status === 'CALLED') {
       if (!this.autoRefreshTimer) {
-        this.autoRefreshTimer = setInterval(() => this.silentRefresh(), this.autoRefreshSeconds * 1000);
+        this.autoRefreshTimer = setInterval(() => {
+          if (this.shouldPollFallback()) this.silentRefresh();
+        }, this.autoRefreshSeconds * 1000);
       }
     } else {
       this.stopAutoRefresh();

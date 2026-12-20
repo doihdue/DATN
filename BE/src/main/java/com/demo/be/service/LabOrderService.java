@@ -9,6 +9,7 @@ import com.demo.be.exception.BadRequestException;
 import com.demo.be.exception.ResourceNotFoundException;
 import com.demo.be.model.*;
 import com.demo.be.repository.*;
+import com.demo.be.realtime.RealtimeBroadcast;
 import com.demo.be.security.AccessGuard;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -148,12 +149,10 @@ public class LabOrderService {
         log.info("-> Đã tạo {} chỉ định xét nghiệm cho hồ sơ ID: {}. Vé số: {} chuyển sang WAITING_FOR_RESULTS",
                 savedOrders.size(), savedRecord.getId(), ticket.getTicketNumber());
 
-        // Bắn WebSocket thông báo
-        try {
-            messagingTemplate.convertAndSend("/topic/queue", "TICKET_WAITING_FOR_RESULTS");
-        } catch (Exception e) {
-            log.warn("Không thể gửi websocket event: {}", e.getMessage());
-        }
+        // Thông báo thời gian thực (gửi sau khi commit): vé chuyển sang chờ kết quả, KTV có chỉ định mới
+        RealtimeBroadcast.send(messagingTemplate, RealtimeBroadcast.LEGACY_QUEUE_TOPIC, "TICKET_WAITING_FOR_RESULTS");
+        RealtimeBroadcast.ticketEvent(messagingTemplate, "TICKET_WAITING_FOR_RESULTS", ticket, "Bệnh nhân đi làm xét nghiệm");
+        RealtimeBroadcast.labEvent(messagingTemplate, "LAB_ORDERS_SENT", ticket, savedRecord.getId(), null, "PENDING");
 
         return MedicalRecordResponse.fromEntity(savedRecord);
     }
@@ -206,6 +205,8 @@ public class LabOrderService {
         order.setStaffShift(findCurrentShift(tech));
         LabOrder saved = labOrderRepository.save(order);
         log.info("-> KTV {} tiếp nhận mẫu cho chỉ định LabOrder ID: {}", saved.getPerformer().getFullName(), orderId);
+        RealtimeBroadcast.labEvent(messagingTemplate, "LAB_ORDER_PROCESSING", ticket,
+                saved.getMedicalRecord() != null ? saved.getMedicalRecord().getId() : null, saved.getId(), saved.getStatus());
         return LabOrderResponse.fromEntity(saved);
     }
 
@@ -247,6 +248,8 @@ public class LabOrderService {
                 saved.getId(), result.getResultValue(), result.getIsAbnormal());
 
         refreshTicketStatus(saved.getMedicalRecord());
+        RealtimeBroadcast.labEvent(messagingTemplate, "LAB_RESULT_UPDATED", ticket,
+                saved.getMedicalRecord().getId(), saved.getId(), saved.getStatus());
         return LabOrderResponse.fromEntity(saved);
     }
 
@@ -267,6 +270,8 @@ public class LabOrderService {
 
         // Huỷ chỉ định cuối cùng còn dang dở thì bệnh nhân cũng đã đủ kết quả
         refreshTicketStatus(order.getMedicalRecord());
+        RealtimeBroadcast.labEvent(messagingTemplate, "LAB_ORDER_CANCELLED", orderTicket,
+                order.getMedicalRecord() != null ? order.getMedicalRecord().getId() : null, order.getId(), order.getStatus());
     }
 
     // Tất cả chỉ định của hồ sơ đã xong / huỷ -> vé đang chờ kết quả chuyển sang RESULTS_READY để bác sĩ gọi lại
@@ -283,11 +288,8 @@ public class LabOrderService {
         ticket.setStatus("RESULTS_READY");
         queueTicketRepository.save(ticket);
         log.info("-> Toàn bộ chỉ định CLS của vé số {} đã xong. Trạng thái chuyển sang: RESULTS_READY", ticket.getTicketNumber());
-        try {
-            messagingTemplate.convertAndSend("/topic/queue", "TICKET_RESULTS_READY");
-        } catch (Exception e) {
-            log.warn("Không thể gửi websocket event: {}", e.getMessage());
-        }
+        RealtimeBroadcast.send(messagingTemplate, RealtimeBroadcast.LEGACY_QUEUE_TOPIC, "TICKET_RESULTS_READY");
+        RealtimeBroadcast.ticketEvent(messagingTemplate, "TICKET_RESULTS_READY", ticket, "Đã có đủ kết quả cận lâm sàng");
     }
 
     private LabOrder findOrder(Long orderId) {

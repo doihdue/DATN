@@ -1,5 +1,7 @@
 import { Component, OnInit, OnDestroy, HostListener, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { Subscription, debounceTime, filter } from 'rxjs';
+import { RealtimeService, REALTIME_TOPICS, QueueEvent, LabEvent } from '../../services/realtime.service';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MedicalRecordService } from '../../services/medical-record.service';
@@ -50,6 +52,20 @@ interface PrescribedItemUI extends PrescriptionItemRequest {
   styleUrls: ['./doctor-examination.component.scss']
 })
 export class DoctorExaminationComponent implements OnInit, OnDestroy {
+  // Cập nhật thời gian thực qua WebSocket; polling chỉ chạy dự phòng (khi mất kết nối, hoặc tối đa 30 giây/lần)
+  private readonly realtime = inject(RealtimeService);
+  private readonly realtimeSubs: Subscription[] = [];
+  private lastRealtimeSync = 0;
+
+  private shouldPollFallback(): boolean {
+    if (this.realtime.connected() && Date.now() - this.lastRealtimeSync < 30000) {
+      return false;
+    }
+    this.lastRealtimeSync = Date.now();
+    return true;
+  }
+
+
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly medicalService = inject(MedicalRecordService);
@@ -204,6 +220,7 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
   ];
 
   ngOnInit(): void {
+    this.watchRealtime();
     if (!this.authService.hasRole('DOCTOR')) {
       this.router.navigate(['/']);
       return;
@@ -250,7 +267,43 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
     this.loadLabServices();
   }
 
-  ngOnDestroy(): void {}
+  ngOnDestroy(): void {
+    this.realtimeSubs.forEach(s => s.unsubscribe());
+  }
+
+  // Nghe sự kiện thời gian thực: kết quả xét nghiệm của bệnh nhân đang mở, hàng đợi của phòng
+  private watchRealtime(): void {
+    this.realtimeSubs.push(this.realtime.watch<LabEvent>(REALTIME_TOPICS.lab)
+      .pipe(
+        filter(e => !!e?.ticketId && e.ticketId === this.currentTicket()?.id),
+        debounceTime(300)
+      )
+      .subscribe(e => this.refreshLabOrders(e.ticketId!)));
+
+    this.realtimeSubs.push(this.realtime.watch<QueueEvent>(REALTIME_TOPICS.clinic)
+      .pipe(filter(e => !!e?.roomId && e.roomId === this.activeRoomId()))
+      .subscribe(e => {
+        const current = this.currentTicket();
+        if (current && e.ticketId === current.id && e.status && e.status !== current.status) {
+          this.currentTicket.set({ ...current, status: e.status as QueueTicket['status'] });
+        }
+      }));
+    this.realtimeSubs.push(this.realtime.watch<QueueEvent>(REALTIME_TOPICS.clinic)
+      .pipe(filter(e => !!e?.roomId && e.roomId === this.activeRoomId()), debounceTime(300))
+      .subscribe(() => this.loadRoomTickets()));
+  }
+
+  // Chỉ tải lại bảng kết quả xét nghiệm, KHÔNG ghi đè các ô bác sĩ đang nhập (triệu chứng, chẩn đoán...)
+  private refreshLabOrders(ticketId: number): void {
+    this.medicalService.getMedicalRecordByTicketId(ticketId).subscribe({
+      next: res => {
+        if (this.currentTicket()?.id !== ticketId || !res.data) return;
+        this.existingRecordId.set(res.data.id);
+        this.labOrders.set(res.data.labOrders || []);
+      },
+      error: () => {}
+    });
+  }
 
   loadTicketInfo(id: number): void {
     this.loading.set(true);

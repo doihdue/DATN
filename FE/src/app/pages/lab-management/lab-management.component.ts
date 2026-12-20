@@ -1,5 +1,7 @@
 import { Component, OnInit, OnDestroy, inject, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { Subscription, debounceTime, filter } from 'rxjs';
+import { RealtimeService, REALTIME_TOPICS, QueueEvent, LabEvent } from '../../services/realtime.service';
 import { FormsModule } from '@angular/forms';
 import { ClinicalLabService } from '../../services/lab.service';
 import { AuthService } from '../../services/auth.service';
@@ -1101,6 +1103,20 @@ import { toIsoDate } from '../../utils/date.utils';
   `]
 })
 export class LabManagementComponent implements OnInit, OnDestroy {
+  // Cập nhật thời gian thực qua WebSocket; polling chỉ chạy dự phòng (khi mất kết nối, hoặc tối đa 30 giây/lần)
+  private readonly realtime = inject(RealtimeService);
+  private readonly realtimeSubs: Subscription[] = [];
+  private lastRealtimeSync = 0;
+
+  private shouldPollFallback(): boolean {
+    if (this.realtime.connected() && Date.now() - this.lastRealtimeSync < 30000) {
+      return false;
+    }
+    this.lastRealtimeSync = Date.now();
+    return true;
+  }
+
+
   private readonly labService = inject(ClinicalLabService);
   private readonly authService = inject(AuthService);
 
@@ -1200,12 +1216,22 @@ export class LabManagementComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.loadOrders(true);
-    // Tự làm mới để nhận chỉ định mới từ bác sĩ
-    this.timer = setInterval(() => this.loadOrders(false), 15000);
+    // Chỉ định mới từ bác sĩ, mẫu được tiếp nhận, kết quả, huỷ: cập nhật ngay qua WebSocket
+    this.realtimeSubs.push(this.realtime.watch<LabEvent>(REALTIME_TOPICS.lab)
+      .pipe(debounceTime(300))
+      .subscribe(() => {
+        this.lastRealtimeSync = Date.now();
+        this.loadOrders(false);
+      }));
+    // Polling dự phòng 15 giây khi mất kết nối WebSocket
+    this.timer = setInterval(() => {
+      if (this.shouldPollFallback()) this.loadOrders(false);
+    }, 15000);
   }
 
   ngOnDestroy(): void {
     if (this.timer) clearInterval(this.timer);
+    this.realtimeSubs.forEach(s => s.unsubscribe());
     if (this.alertTimer) clearTimeout(this.alertTimer);
   }
 

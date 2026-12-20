@@ -1,5 +1,7 @@
 import { Component, OnInit, OnDestroy, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { Subscription, debounceTime, filter } from 'rxjs';
+import { RealtimeService, REALTIME_TOPICS, QueueEvent, LabEvent } from '../../services/realtime.service';
 import { QueueService } from '../../services/queue.service';
 import { ClinicDisplayBoard } from '../../models/queue.model';
 
@@ -469,6 +471,20 @@ import { ClinicDisplayBoard } from '../../models/queue.model';
   `]
 })
 export class QueueDisplayComponent implements OnInit, OnDestroy {
+  // Cập nhật thời gian thực qua WebSocket; polling chỉ chạy dự phòng (khi mất kết nối, hoặc tối đa 30 giây/lần)
+  private readonly realtime = inject(RealtimeService);
+  private readonly realtimeSubs: Subscription[] = [];
+  private lastRealtimeSync = 0;
+
+  private shouldPollFallback(): boolean {
+    if (this.realtime.connected() && Date.now() - this.lastRealtimeSync < 30000) {
+      return false;
+    }
+    this.lastRealtimeSync = Date.now();
+    return true;
+  }
+
+
   private readonly queueService = inject(QueueService);
 
   readonly boards = signal<ClinicDisplayBoard[]>([]);
@@ -484,13 +500,23 @@ export class QueueDisplayComponent implements OnInit, OnDestroy {
     this.clockTimer = setInterval(() => this.updateClock(), 1000);
 
     this.loadDisplayBoard();
-    // Cập nhật tự động mỗi 3 giây
-    this.pollingTimer = setInterval(() => this.loadDisplayBoard(false), 3000);
+    // Nhận sự kiện gọi số / đổi trạng thái tức thời qua WebSocket
+    this.realtimeSubs.push(this.realtime.watch<QueueEvent>(REALTIME_TOPICS.clinic)
+      .pipe(debounceTime(200))
+      .subscribe(() => {
+        this.lastRealtimeSync = Date.now();
+        this.loadDisplayBoard(false);
+      }));
+    // Polling dự phòng (3 giây khi mất kết nối WebSocket)
+    this.pollingTimer = setInterval(() => {
+      if (this.shouldPollFallback()) this.loadDisplayBoard(false);
+    }, 3000);
   }
 
   ngOnDestroy(): void {
     if (this.clockTimer) clearInterval(this.clockTimer);
     if (this.pollingTimer) clearInterval(this.pollingTimer);
+    this.realtimeSubs.forEach(s => s.unsubscribe());
   }
 
   updateClock(): void {
