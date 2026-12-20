@@ -16,6 +16,11 @@
         .highlight-text { font-size: 14px; color: #0f766e; font-weight: 600; text-transform: uppercase; }
         .ticket-box { font-size: 32px; font-weight: 800; color: #115e59; margin: 6px 0; }
         .ahead-text { font-size: 15px; color: #134e4a; }
+        .forecast-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px; margin: 0 0 20px; }
+        .forecast-table { width: 100%; border-collapse: collapse; }
+        .forecast-table td { width: 50%; padding: 10px 12px; text-align: center; vertical-align: top; }
+        .forecast-label { font-size: 12px; color: #64748b; text-transform: uppercase; letter-spacing: 0.3px; }
+        .forecast-value { font-size: 20px; font-weight: 700; color: #0f766e; margin-top: 4px; }
         .details-table { width: 100%; border-collapse: collapse; margin: 20px 0; font-size: 14px; }
         .details-table td { padding: 10px 12px; border-bottom: 1px solid #e2e8f0; }
         .details-table td.label { width: 40%; color: #64748b; font-weight: 500; }
@@ -42,6 +47,21 @@
             <div class="ahead-text" th:unless="${aheadCount == 0}">Còn <strong th:text="${aheadCount}">2</strong> người đang chờ trước Quý khách</div>
         </div>
 
+        <div class="forecast-box" th:if="${estimatedWait != null or expectedCallTime != null}">
+            <table class="forecast-table">
+                <tr>
+                    <td th:if="${estimatedWait != null}">
+                        <div class="forecast-label">Thời gian chờ dự kiến</div>
+                        <div class="forecast-value" th:text="${estimatedWait}">Khoảng 15 phút nữa</div>
+                    </td>
+                    <td th:if="${expectedCallTime != null}">
+                        <div class="forecast-label">Dự kiến đến lượt lúc</div>
+                        <div class="forecast-value" th:text="${expectedCallTime}">09:45</div>
+                    </td>
+                </tr>
+            </table>
+        </div>
+
         <table class="details-table">
             <tr>
                 <td class="label">Phòng khám:</td>
@@ -63,6 +83,7 @@
         <div class="notice-box">
             <strong>Lưu ý:</strong>
             <ul style="margin: 6px 0 0; padding-left: 18px;">
+                <li>Thời gian dự kiến được ước tính theo tình hình hàng đợi lúc gửi email, thực tế có thể sớm hoặc muộn hơn. Quý khách nên có mặt trước giờ dự kiến.</li>
                 <li>Thứ tự gọi có thể thay đổi nếu có ca cấp cứu hoặc bệnh nhân được ưu tiên.</li>
                 <li>Nếu Quý khách vắng mặt khi được gọi, lượt khám sẽ chuyển sang danh sách nhỡ lượt.</li>
             </ul>
