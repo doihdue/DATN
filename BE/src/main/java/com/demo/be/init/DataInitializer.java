@@ -78,19 +78,22 @@ public class DataInitializer implements CommandLineRunner {
         Specialty dermaSpecialty = createSpecialtyIfNotFound("Khoa Da Liễu", "Khám, điều trị viêm da cơ địa, dị ứng, mụn trứng cá và chăm sóc da");
 
         // 3. Tạo 8 phòng khám lâm sàng
-        ExaminationRoom room101 = createRoomIfNotFound("P.101", "Phòng Khám Nội Tổng Quát 1", 1);
-        ExaminationRoom room102 = createRoomIfNotFound("P.102", "Phòng Khám Tim Mạch Chuyên Sâu", 1);
-        ExaminationRoom room103 = createRoomIfNotFound("P.103", "Phòng Khám Tai Mũi Họng & Nội Soi", 1);
-        ExaminationRoom room201 = createRoomIfNotFound("P.201", "Phòng Khám Nhi - Dinh Dưỡng", 2);
-        ExaminationRoom room202 = createRoomIfNotFound("P.202", "Phòng Khám Mắt & Đo Khúc Xạ", 2);
-        ExaminationRoom room203 = createRoomIfNotFound("P.203", "Phòng Khám Răng Hàm Mặt", 2);
-        ExaminationRoom room301 = createRoomIfNotFound("P.301", "Phòng Khám Da Liễu & Thẩm Mỹ", 3);
-        ExaminationRoom room302 = createRoomIfNotFound("P.100", "Phòng Cấp Cứu Ban Đầu & Xử Trí Nhanh", 1);
+        // Phòng mẫu chỉ tạo khi DB chưa có phòng nào; sau đó admin tự quản lý ở màn Quản lý phòng
+        // (không tạo lại phòng đã đổi số, không ghi đè loại phòng đã sửa)
+        boolean seedRooms = examinationRoomRepository.count() == 0;
+        ExaminationRoom room101 = seedRoom(seedRooms, "P.101", "Phòng Khám Nội Tổng Quát 1", 1, "KHAM");
+        ExaminationRoom room102 = seedRoom(seedRooms, "P.102", "Phòng Khám Tim Mạch Chuyên Sâu", 1, "KHAM");
+        ExaminationRoom room103 = seedRoom(seedRooms, "P.103", "Phòng Khám Tai Mũi Họng & Nội Soi", 1, "KHAM");
+        ExaminationRoom room201 = seedRoom(seedRooms, "P.201", "Phòng Khám Nhi - Dinh Dưỡng", 2, "KHAM");
+        ExaminationRoom room202 = seedRoom(seedRooms, "P.202", "Phòng Khám Mắt & Đo Khúc Xạ", 2, "KHAM");
+        ExaminationRoom room203 = seedRoom(seedRooms, "P.203", "Phòng Khám Răng Hàm Mặt", 2, "KHAM");
+        ExaminationRoom room301 = seedRoom(seedRooms, "P.301", "Phòng Khám Da Liễu & Thẩm Mỹ", 3, "KHAM");
+        seedRoom(seedRooms, "P.100", "Phòng Cấp Cứu Ban Đầu & Xử Trí Nhanh", 1, "KHAM");
 
         // Phòng cận lâm sàng: nơi KTV trực, không xếp ca bác sĩ
-        ExaminationRoom labRoomXn = createLabRoomIfNotFound("P.104", "Phòng Lấy Mẫu & Xét Nghiệm", 1, "XET_NGHIEM");
-        ExaminationRoom labRoomXray = createLabRoomIfNotFound("P.204", "Phòng X-Quang & CT", 2, "CHAN_DOAN_HINH_ANH");
-        ExaminationRoom labRoomUs = createLabRoomIfNotFound("P.205", "Phòng Siêu Âm & Điện Tim", 2, "CHAN_DOAN_HINH_ANH");
+        ExaminationRoom labRoomXn = seedRoom(seedRooms, "P.104", "Phòng Lấy Mẫu & Xét Nghiệm", 1, "XET_NGHIEM");
+        ExaminationRoom labRoomXray = seedRoom(seedRooms, "P.204", "Phòng X-Quang & CT", 2, "CHAN_DOAN_HINH_ANH");
+        ExaminationRoom labRoomUs = seedRoom(seedRooms, "P.205", "Phòng Siêu Âm & Điện Tim", 2, "CHAN_DOAN_HINH_ANH");
 
         // 4. Tạo tài khoản Quản trị viên (Admin)
         if (!userRepository.existsByUsername("admin")) {
@@ -380,6 +383,7 @@ public class DataInitializer implements CommandLineRunner {
             int booked,
             String status
     ) {
+        if (!allPresent(doctor, room)) return;
         boolean exists = workScheduleRepository.findDoctorSchedules(doctor.getId(), date, date)
                 .stream()
                 .anyMatch(s -> s.getStartTime().equals(start));
@@ -935,27 +939,30 @@ public class DataInitializer implements CommandLineRunner {
                         .build()));
     }
 
-    private ExaminationRoom createRoomIfNotFound(String roomNumber, String roomName, Integer floor) {
-        return examinationRoomRepository.findByRoomNumber(roomNumber)
-                .orElseGet(() -> examinationRoomRepository.save(ExaminationRoom.builder()
-                        .roomNumber(roomNumber)
-                        .roomName(roomName)
-                        .floor(floor)
-                        .build()));
+    // DB trống: tạo phòng mẫu. Đã có phòng: chỉ lấy phòng theo số (null nếu admin đã đổi số / xoá)
+    // để các phần dữ liệu mẫu bên dưới bỏ qua, không tự tạo lại phòng
+    private ExaminationRoom seedRoom(boolean create, String roomNumber, String roomName, Integer floor, String roomType) {
+        if (!create) {
+            return examinationRoomRepository.findByRoomNumber(roomNumber).orElse(null);
+        }
+        return examinationRoomRepository.save(ExaminationRoom.builder()
+                .roomNumber(roomNumber)
+                .roomName(roomName)
+                .floor(floor)
+                .roomType(roomType)
+                .build());
     }
 
-    private ExaminationRoom createLabRoomIfNotFound(String roomNumber, String roomName, Integer floor, String roomType) {
-        ExaminationRoom room = createRoomIfNotFound(roomNumber, roomName, floor);
-        if (!roomType.equals(room.getRoomType())) {
-            room.setRoomType(roomType);
-            room = examinationRoomRepository.save(room);
+    private static boolean allPresent(Object... items) {
+        for (Object item : items) {
+            if (item == null) return false;
         }
-        return room;
+        return true;
     }
 
     // Lịch trực KTV mẫu 2 tuần (từ thứ 2 tuần này, trừ Chủ nhật): Lan trực phòng XN, Minh trực X-Quang sáng / Siêu âm chiều
     private void seedStaffShiftsIfEmpty(ExaminationRoom labRoomXn, ExaminationRoom labRoomXray, ExaminationRoom labRoomUs) {
-        if (staffShiftRepository.count() > 0) return;
+        if (staffShiftRepository.count() > 0 || !allPresent(labRoomXn, labRoomXray, labRoomUs)) return;
         LabTechnician lan = findTechnician("ktv_lan");
         LabTechnician minh = findTechnician("ktv_minh");
         if (lan == null || minh == null) return;
@@ -996,6 +1003,7 @@ public class DataInitializer implements CommandLineRunner {
             Doctor doctorHung, Doctor doctorHoa, Patient patientNam, Patient patientLan
     ) {
         if (queueTicketRepository.count() > 0 && appointmentRepository.count() > 0) return;
+        if (!allPresent(room101, room102, room103, room201)) return;
 
         LocalDate today = LocalDate.now();
 
@@ -1323,6 +1331,7 @@ public class DataInitializer implements CommandLineRunner {
 
     private void initSampleLabWorkflowTickets(LocalDate today, ExaminationRoom room101, ExaminationRoom room102,
                                              Doctor doctorHung, Doctor doctorHoa) {
+        if (!allPresent(room101, room102, doctorHung, doctorHoa)) return;
         // Ca 1: P101-005 - WAITING_FOR_RESULTS (Có 2 chỉ định PENDING để KTV test bấm "Tiếp nhận" và "Nhập KQ")
         if (queueTicketRepository.findByTicketNumberAndTicketDate("P101-005", today).isEmpty()) {
             QueueTicket ticket1 = QueueTicket.builder()

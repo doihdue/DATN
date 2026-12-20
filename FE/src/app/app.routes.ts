@@ -4,6 +4,7 @@ import { LoginComponent } from './pages/login/login.component';
 import { RegisterComponent } from './pages/register/register.component';
 import { ForgotPasswordComponent } from './pages/forgot-password/forgot-password.component';
 import { SpecialtiesComponent } from './pages/specialties/specialties.component';
+import { RoomsComponent } from './pages/rooms/rooms.component';
 import { SchedulesComponent } from './pages/schedules/schedules.component';
 import { QueueControlComponent } from './pages/queue-control/queue-control.component';
 import { QueueDisplayComponent } from './pages/queue-display/queue-display.component';
@@ -53,6 +54,12 @@ export const routes: Routes = [
     path: 'admin/specialties',
     component: SpecialtiesComponent,
     title: 'Quản lý Chuyên khoa - MedQueue',
+    canActivate: [roleGuard(['ADMIN'])]
+  },
+  {
+    path: 'admin/rooms',
+    component: RoomsComponent,
+    title: 'Quản lý phòng - MedQueue',
     canActivate: [roleGuard(['ADMIN'])]
   },
   {

@@ -14,4 +14,6 @@ public class ExaminationRoomResponse {
     private String roomName;
     private Integer floor;
     private String roomType;
+    // Phòng đã có lịch trực / ca trực / vé khám: không đổi loại phòng, không xoá được
+    private Boolean inUse;
 }

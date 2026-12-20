@@ -24,6 +24,8 @@ public interface StaffShiftRepository extends JpaRepository<StaffShift, Long> {
 
     boolean existsByTechnicianId(Long technicianId);
 
+    boolean existsByRoomId(Long roomId);
+
     // Ca trực đang diễn ra của KTV (ngày + giờ hiện tại nằm trong khung giờ của ca)
     @Query("SELECT s FROM StaffShift s JOIN FETCH s.room " +
            "WHERE s.technician.id = :technicianId AND s.workDate = :date " +
