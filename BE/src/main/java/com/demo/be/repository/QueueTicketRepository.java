@@ -100,6 +100,8 @@ public interface QueueTicketRepository extends JpaRepository<QueueTicket, Long> 
 
     boolean existsByPatientId(Long patientId);
 
+    boolean existsByExaminationRoomId(Long roomId);
+
     // Các ca khám trực tiếp gần nhất của bác sĩ (không đi làm cận lâm sàng, vì khi đó endTime - startTime
     // gồm cả thời gian chờ kết quả). Dùng để ước lượng thời gian khám một bệnh nhân.
     @Query("SELECT q FROM QueueTicket q " +

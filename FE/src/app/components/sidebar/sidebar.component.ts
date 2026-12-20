@@ -50,6 +50,10 @@ import { SidebarService } from '../../services/sidebar.service';
             <div class="nav-icon"><i class="bi bi-diagram-3"></i></div>
             <span class="nav-label">QUẢN LÝ CHUYÊN KHOA</span>
           </a>
+          <a routerLink="/admin/rooms" routerLinkActive="active" (click)="closeAllDropdowns()" class="nav-link-item" title="Quản lý phòng khám & phòng cận lâm sàng">
+            <div class="nav-icon"><i class="bi bi-door-open"></i></div>
+            <span class="nav-label">QUẢN LÝ PHÒNG</span>
+          </a>
 
           <!-- Nhóm 1: QUẢN LÝ NHÂN SỰ gộp 3 chức năng: Bác sĩ, Lễ tân, Kỹ thuật viên (Accordion Collapsible) -->
           <div class="nav-group-item" [class.has-active-child]="isPersonnelActive()" [class.is-expanded]="isPersonnelOpen()">

@@ -344,6 +344,7 @@ public class WorkScheduleService {
                         .roomNumber(room.getRoomNumber())
                         .roomName(room.getRoomName())
                         .floor(room.getFloor())
+                        .roomType(room.getRoomType() == null ? "KHAM" : room.getRoomType())
                         .build())
                 .collect(Collectors.toList());
     }

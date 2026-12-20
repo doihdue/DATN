@@ -17,6 +17,8 @@ import java.util.Optional;
 @Repository
 public interface WorkScheduleRepository extends JpaRepository<WorkSchedule, Long> {
 
+    boolean existsByExaminationRoomId(Long roomId);
+
     List<WorkSchedule> findByWorkDate(LocalDate workDate);
 
     // Lịch của một bác sĩ trong khoảng ngày, sắp theo ngày và giờ bắt đầu

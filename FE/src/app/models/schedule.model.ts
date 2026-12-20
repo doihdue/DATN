@@ -3,7 +3,18 @@ export interface ExaminationRoom {
   roomNumber: string;
   roomName: string;
   floor: number;
-  roomType?: 'KHAM' | 'XET_NGHIEM' | 'CHAN_DOAN_HINH_ANH';
+  roomType?: RoomType;
+  // Phòng đã có lịch trực / ca trực / vé khám: không đổi loại, không xoá được
+  inUse?: boolean;
+}
+
+export type RoomType = 'KHAM' | 'XET_NGHIEM' | 'CHAN_DOAN_HINH_ANH';
+
+export interface ExaminationRoomRequest {
+  roomNumber: string;
+  roomName?: string;
+  floor?: number | null;
+  roomType: RoomType;
 }
 
 // Ca trực của KTV tại phòng cận lâm sàng
