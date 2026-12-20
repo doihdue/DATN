@@ -2,6 +2,7 @@ package com.demo.be.repository;
 
 import com.demo.be.model.QueueTicket;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -116,4 +117,10 @@ public interface QueueTicketRepository extends JpaRepository<QueueTicket, Long> 
 
     // Số vé đã cấp trong ngày cho một SĐT (mọi trạng thái, kể cả đã huỷ) để chặn lấy số online hàng loạt
     long countByTicketDateAndPatientPhone(LocalDate ticketDate, String patientPhone);
+
+    // Đóng các vé của những ngày trước còn dang dở (bệnh nhân không thể quay lại khám tiếp vé cũ)
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE QueueTicket q SET q.status = 'CANCELLED' " +
+           "WHERE q.ticketDate < :date AND q.status IN :statuses")
+    int cancelUnfinishedBefore(@Param("date") LocalDate date, @Param("statuses") Collection<String> statuses);
 }
