@@ -2,6 +2,7 @@ package com.demo.be.repository;
 
 import com.demo.be.model.LabOrder;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -43,4 +44,10 @@ public interface LabOrderRepository extends JpaRepository<LabOrder, Long> {
     List<LabOrder> findWorklist(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 
     boolean existsByPerformerId(Long performerId);
+
+    // Huỷ các chỉ định của những ngày trước chưa có kết quả (ca khám của ngày đó đã kết thúc)
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("UPDATE LabOrder lo SET lo.status = 'CANCELLED' " +
+           "WHERE lo.orderTime < :before AND lo.status IN ('PENDING', 'PROCESSING')")
+    int cancelUnfinishedBefore(@Param("before") LocalDateTime before);
 }

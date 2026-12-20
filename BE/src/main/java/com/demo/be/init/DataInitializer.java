@@ -2,6 +2,7 @@ package com.demo.be.init;
 
 import com.demo.be.model.*;
 import com.demo.be.repository.*;
+import com.demo.be.scheduler.EndOfDayScheduler;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.CommandLineRunner;
@@ -41,6 +42,7 @@ public class DataInitializer implements CommandLineRunner {
     private final StaffShiftRepository staffShiftRepository;
     private final LabTechnicianRepository labTechnicianRepository;
     private final JdbcTemplate jdbcTemplate;
+    private final EndOfDayScheduler endOfDayScheduler;
     private final PasswordEncoder passwordEncoder;
 
     @Override
@@ -54,6 +56,10 @@ public class DataInitializer implements CommandLineRunner {
         dropUnusedSchema();
         initLabCategories();
         migrateLabCategories();
+
+        // Đóng vé / chỉ định dang dở của những ngày trước (kể cả dữ liệu mẫu tạo ở các lần chạy trước),
+        // để dữ liệu mẫu tạo cho hôm nay không chồng lên việc tồn của ngày cũ
+        endOfDayScheduler.closeBefore(LocalDate.now());
 
         // 1. Tạo các vai trò (Roles)
         Role adminRole = createRoleIfNotFound("ROLE_ADMIN", "Quản trị viên toàn hệ thống");
