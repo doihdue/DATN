@@ -1,4 +1,4 @@
-import { Component, ElementRef, OnInit, inject, signal, viewChild } from '@angular/core';
+import { Component, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
@@ -51,6 +51,18 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
             </button>
           </div>
 
+          <!-- Chọn một ngày cụ thể -->
+          <label class="day-picker" [class.active]="selectedPeriod() === 'DAY'">
+            <span>Xem theo ngày</span>
+            <input
+              type="date"
+              [min]="minDate"
+              [max]="todayIso()"
+              [value]="selectedDate() ?? ''"
+              (change)="onDateChange($event)"
+            />
+          </label>
+
           <button class="btn btn-outline" (click)="loadData()" [disabled]="isLoading()" title="Tải lại số liệu">
             <i class="bi bi-arrow-clockwise" [class.spin]="isLoading()"></i> Làm mới
           </button>
@@ -86,10 +98,16 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
                 <span class="kpi-unit">/ {{ data()?.totalTickets }} vé</span>
               </div>
               <div class="kpi-meta">
-                <span class="badge badge-success">
-                  <i class="bi bi-check-circle-fill"></i> Hôm nay: {{ data()?.todayCompleted }} ca xong
-                </span>
-                <span class="meta-note">Tổng cấp hôm nay: {{ data()?.todayTickets }}</span>
+                @if (data()?.period === 'DAY') {
+                  <span class="badge badge-success">
+                    <i class="bi bi-calendar-day"></i> Ngày {{ data()?.fromDate | date:'dd/MM/yyyy' }}
+                  </span>
+                } @else {
+                  <span class="badge badge-success">
+                    <i class="bi bi-check-circle-fill"></i> Hôm nay: {{ data()?.todayCompleted }} ca xong
+                  </span>
+                  <span class="meta-note">Tổng cấp hôm nay: {{ data()?.todayTickets }}</span>
+                }
               </div>
             </div>
           </div>
@@ -406,6 +424,69 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
           </div>
         </div>
 
+        <!-- Bảng chi tiết từng ngày (ẩn khi chỉ xem một ngày) -->
+        @if (dailyRows().length > 1) {
+          <div class="card-box mt-4 daily-card">
+            <div class="card-box-header">
+              <div class="card-box-title">
+                <i class="bi bi-calendar3 text-primary"></i>
+                Thống Kê Chi Tiết Từng Ngày
+              </div>
+              <span class="meta-note">Bấm vào ngày để xem đầy đủ số liệu của ngày đó</span>
+            </div>
+            <div class="card-box-body p-0">
+              <div class="table-responsive">
+                <table class="table data-table">
+                  <thead>
+                    <tr>
+                      <th>Ngày</th>
+                      <th class="text-center">Tổng Vé Cấp</th>
+                      <th class="text-center">Đã Khám Xong</th>
+                      <th class="text-center">Nhỡ Lượt / Huỷ Vé</th>
+                      <th class="text-center">Thời Gian Chờ TB</th>
+                      <th class="text-center">Lịch Hẹn</th>
+                      <th class="text-center">Lịch Bị Huỷ</th>
+                      <th class="text-center">Lịch Quá Hẹn</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    @for (d of dailyRows(); track d.date) {
+                      <tr>
+                        <td>
+                          <button type="button" class="day-link" (click)="selectDate(d.date)">
+                            {{ d.date | date:'dd/MM/yyyy' }}
+                          </button>
+                          <span class="meta-note">{{ d.dayOfWeek }}</span>
+                        </td>
+                        <td class="text-center font-bold">{{ d.totalTickets }}</td>
+                        <td class="text-center font-bold text-success">{{ d.completedExaminations }}</td>
+                        <td class="text-center">{{ d.missedTickets }}</td>
+                        <td class="text-center">
+                          @if (d.avgWaitingMinutes != null) {
+                            <span
+                              class="wait-time-tag"
+                              [class.fast]="d.avgWaitingMinutes <= 15"
+                              [class.medium]="d.avgWaitingMinutes > 15 && d.avgWaitingMinutes <= 30"
+                              [class.slow]="d.avgWaitingMinutes > 30"
+                            >
+                              {{ d.avgWaitingMinutes }} phút
+                            </span>
+                          } @else {
+                            <span class="wait-time-tag no-data">Chưa có dữ liệu</span>
+                          }
+                        </td>
+                        <td class="text-center">{{ d.totalAppointments }}</td>
+                        <td class="text-center">{{ d.cancelledAppointments }}</td>
+                        <td class="text-center">{{ d.noShowAppointments }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        }
+
         <!-- Room Performance Table -->
         <div class="card-box mt-4">
           <div class="card-box-header">
@@ -424,10 +505,10 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
                   <tr>
                     <th>Mã &amp; Phòng Khám</th>
                     <th>Vị Trí</th>
-                    <th>Bác Sĩ Đang Trực</th>
+                    <th>{{ data()?.period === 'DAY' ? 'Bác Sĩ Trực Trong Ngày' : 'Bác Sĩ Đang Trực' }}</th>
                     <th class="text-center">Tổng Vé Cấp</th>
                     <th class="text-center">Đã Khám Xong</th>
-                    <th class="text-center">Đang Chờ Hôm Nay</th>
+                    <th class="text-center">{{ data()?.period === 'DAY' ? 'Còn Chờ Trong Ngày' : 'Đang Chờ Hôm Nay' }}</th>
                     <th class="text-center">Thời Gian Chờ TB</th>
                     <th>Tỷ Lệ Hoàn Thành</th>
                   </tr>
@@ -613,6 +694,46 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
       font-weight: 700;
       box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
     }
+
+    .day-picker {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.3rem 0.65rem;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      background: #ffffff;
+      font-size: 0.825rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .day-picker.active {
+      border-color: var(--primary-600);
+      color: var(--primary-700);
+    }
+
+    .day-picker input {
+      border: none;
+      background: transparent;
+      font: inherit;
+      color: var(--text-main);
+    }
+
+    .daily-card { margin-bottom: 1.5rem; }
+
+    .day-link {
+      padding: 0;
+      margin-right: 0.5rem;
+      border: none;
+      background: none;
+      font: inherit;
+      font-weight: 700;
+      color: var(--primary-700);
+      cursor: pointer;
+    }
+
+    .day-link:hover { text-decoration: underline; }
 
     /* KPI Cards Grid */
     .kpi-grid {
@@ -1222,11 +1343,15 @@ import { DashboardOverview, DailyStat, RoomStat, WaitPredictionAccuracy } from '
 export class DashboardComponent implements OnInit {
   private readonly dashboardService = inject(DashboardService);
 
-  readonly selectedPeriod = signal<'TODAY' | 'WEEK' | 'MONTH'>('WEEK');
+  readonly selectedPeriod = signal<'TODAY' | 'WEEK' | 'MONTH' | 'DAY'>('WEEK');
+  readonly selectedDate = signal<string | null>(null); // yyyy-MM-dd, chỉ có khi xem theo ngày
+  readonly minDate = '2000-01-01';
   readonly isLoading = signal(false);
   readonly isExporting = signal(false);
   private readonly reportRoot = viewChild<ElementRef<HTMLElement>>('reportRoot');
   readonly data = signal<DashboardOverview | null>(null);
+  // Ngày mới nhất lên đầu bảng
+  readonly dailyRows = computed(() => [...(this.data()?.dailyStats ?? [])].reverse());
 
   ngOnInit(): void {
     this.loadData();
@@ -1234,6 +1359,7 @@ export class DashboardComponent implements OnInit {
 
   changePeriod(p: 'TODAY' | 'WEEK' | 'MONTH'): void {
     this.selectedPeriod.set(p);
+    this.selectedDate.set(null);
     this.loadData();
     if (p === 'MONTH') {
       setTimeout(() => {
@@ -1243,6 +1369,29 @@ export class DashboardComponent implements OnInit {
         }
       }, 300);
     }
+  }
+
+  // Ngày hôm nay theo giờ máy (không dùng toISOString vì lệch múi giờ)
+  todayIso(): string {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  onDateChange(event: Event): void {
+    const value = (event.target as HTMLInputElement).value;
+    // Bỏ qua giá trị rỗng / đang gõ dở / ngày tương lai
+    if (!value || value < this.minDate || value > this.todayIso()) return;
+    this.selectDate(value);
+  }
+
+  selectDate(date: string): void {
+    if (date === this.todayIso()) {
+      this.changePeriod('TODAY');
+      return;
+    }
+    this.selectedPeriod.set('DAY');
+    this.selectedDate.set(date);
+    this.loadData();
   }
 
   formatDayOfWeek(dow: string | undefined): string {
@@ -1263,7 +1412,12 @@ export class DashboardComponent implements OnInit {
 
   loadData(): void {
     this.isLoading.set(true);
-    this.dashboardService.getOverview(this.selectedPeriod()).subscribe({
+    const period = this.selectedPeriod();
+    const date = this.selectedDate();
+    const request = period === 'DAY'
+      ? this.dashboardService.getOverviewByDate(date ?? this.todayIso())
+      : this.dashboardService.getOverview(period);
+    request.subscribe({
       next: res => {
         if (res.success && res.data) {
           this.data.set(res.data);
@@ -1340,7 +1494,7 @@ export class DashboardComponent implements OnInit {
         pageIndex++;
       }
 
-      const periodLabel = { TODAY: 'hom-nay', WEEK: '7-ngay', MONTH: '30-ngay' }[this.selectedPeriod()];
+      const periodLabel = { TODAY: 'hom-nay', WEEK: '7-ngay', MONTH: '30-ngay', DAY: `ngay-${this.selectedDate()}` }[this.selectedPeriod()];
       const now = new Date();
       const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
       pdf.save(`bao-cao-thong-ke-${periodLabel}-${stamp}.pdf`);

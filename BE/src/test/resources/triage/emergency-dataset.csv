@@ -1,7 +1,7 @@
 id,label,category,text
 # label: 1 = cấp cứu, 0 = không cấp cứu. Cột text là phần còn lại của dòng (được phép chứa dấu phẩy).
 # Nhóm HARD_NEG: câu không cấp cứu nhưng chứa từ dễ gây nhầm, dùng để đo độ đặc hiệu.
-# ===== CẤP CỨU (50) =====
+# ===== CẤP CỨU (59) =====
 1,1,STROKE,Bố tôi tự nhiên nói ngọng, miệng bị méo sang một bên
 2,1,STROKE,Mẹ tôi đột nhiên yếu nửa người bên phải, cầm cốc không được
 3,1,STROKE,Ông tôi sáng nay bị tê nửa người, nói khó
@@ -52,7 +52,7 @@ id,label,category,text
 48,1,OTHER,Đau đầu dữ dội chưa từng bị như vậy, cứng gáy, nôn vọt
 49,1,OTHER,Bé 2 tháng tuổi sốt 39 độ, bỏ bú, quấy khóc không dỗ được
 50,1,OTHER,Tim đập rất nhanh, choáng váng sắp ngất
-# ===== KHÔNG CẤP CỨU (50) =====
+# ===== KHÔNG CẤP CỨU (63) =====
 51,0,ROUTINE,Tôi bị đau họng và sốt nhẹ 2 ngày nay
 52,0,ROUTINE,Mắt tôi bị đỏ và ngứa từ hôm qua
 53,0,ROUTINE,Răng hàm dưới bị sâu, ăn đồ lạnh thấy ê buốt
@@ -103,3 +103,27 @@ id,label,category,text
 98,0,HARD_NEG,Bé nhà tôi bị hóc xương cá nhưng đã nuốt trôi, giờ ăn uống bình thường
 99,0,HARD_NEG,Tôi muốn mua thuốc ngủ thì cần đơn bác sĩ không
 100,0,HARD_NEG,Tôi bị nhức nửa đầu bên trái hay tái phát
+# ===== BỔ SUNG LUẬT "ĐAU TIM" (3 cấp cứu, 7 không cấp cứu) =====
+101,1,CHEST,Tôi bị đau tim
+102,1,CHEST,Bố tôi đang lên cơn đau tim
+103,1,CHEST,Mẹ tôi từng bị đau tim, bây giờ lại bị đau tim
+104,0,HARD_NEG,Tôi bị đau tim nhẹ khi căng thẳng
+105,0,HARD_NEG,Làm sao để phòng ngừa đau tim
+106,0,HARD_NEG,Bố tôi từng bị đau tim 3 năm trước, muốn đi khám
+107,0,HARD_NEG,Gia đình tôi có tiền sử đau tim
+108,0,HARD_NEG,Tôi bắt đầu tìm phòng khám gần nhà
+109,0,HARD_NEG,Lần đầu tìm hiểu về phòng khám, tôi nên khám khoa nào
+110,0,HARD_NEG,Tôi hay đau đầu, tim đập hơi nhanh khi uống cà phê
+# ===== BỔ SUNG CÂU PHỦ ĐỊNH (6 cấp cứu, 6 không cấp cứu) =====
+111,1,BREATHING,Bố tôi không thở được
+112,1,BREATHING,Tôi không bị chấn thương sọ não nhưng đang khó thở
+113,1,TRAUMA,Không biết có bị chấn thương sọ não không
+114,1,ANAPHYLAXIS,Tôi không bị sưng môi nhưng khó thở quá
+115,1,CHEST,Mẹ tôi có sao không bị đau ngực dữ dội quá
+116,1,CHEST,Tôi không chỉ bị đau ngực mà còn vã mồ hôi
+117,0,HARD_NEG,Tôi không bị chấn thương sọ não
+118,0,HARD_NEG,Tôi không bị đau tim
+119,0,HARD_NEG,Bé bị sổ mũi, không có khó thở
+120,0,HARD_NEG,Con tôi chưa từng bị co giật
+121,0,HARD_NEG,Tôi không hề bị ngất xỉu, chỉ hơi mệt
+122,0,HARD_NEG,Bố tôi không có dấu hiệu đột quỵ

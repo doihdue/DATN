@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -26,7 +27,7 @@ public class RuleBasedChatAdvisor {
             "de (chat|nang) nguc", "va mo hoi lanh",
             // Thở ("tim tai lieu" = tìm tài liệu)
             "(?<!hoi )kho tho(?! nhe)", "tho khong ra hoi", "tho rit", "tho hon hen", "tho yeu", "ngung tho",
-            "khong (thay|con) tho", "tim tai(?! (lieu|khoan|san|xe|chinh))", "len con hen", "xit thuoc khong do",
+            "khong (thay|con) tho", "khong tho (duoc|noi)(?! bang mui)", "tim tai(?! (lieu|khoan|san|xe|chinh))", "len con hen", "xit thuoc khong do",
             "hoc (hat|di vat|dong xu|thach)",
             // Ý thức ("nhìn lờ mờ" là triệu chứng mắt, "bất động sản")
             "bat tinh", "ngat xiu", "ngat di", "sap ngat", "(?<!nhin |thay )lo mo", "li bi", "lim di", "hon me",
@@ -54,6 +55,8 @@ public class RuleBasedChatAdvisor {
     // Từ khóa hay xuất hiện cả khi kể tiền sử / hỏi phòng ngừa ("bị tai biến 3 năm trước", "nói ngọng từ nhỏ"):
     // chỉ coi là cấp cứu khi câu không mang ngữ cảnh đó, hoặc có dấu hiệu khởi phát đột ngột.
     private static final Pattern CONTEXT_SENSITIVE_PATTERN = anyOf(
+            // Đau tim: bỏ qua mức nhẹ, bệnh sử, và các cụm trùng khi bỏ dấu ("bắt đầu tìm", "đau đầu tim đập nhanh", "đau tìm bác sĩ")
+            "(?<!hoi |bat |lan |dau |tien su |benh )dau tim(?! (nhe|hieu|kiem|bac si|phong|khoa|lich|thuoc|cach))",
             // Thang FAST nhận biết đột quỵ: Face – méo mặt, Arm – yếu/tê nửa người, Speech – nói khó, Time
             "dot quy", "tai bien",
             "meo mieng", "meo mat", "lech mat", "xech mieng", "(lech|meo) (han )?sang mot ben",
@@ -71,6 +74,13 @@ public class RuleBasedChatAdvisor {
 
     private static final Pattern ACUTE_ONSET = anyOf(
             "dot ngot", "dot nhien", "tu nhien", "tu dung", "dang bi", "vua bi", "lai bi", "bay gio");
+
+    // Phủ định đứng NGAY TRƯỚC từ khóa ("không bị chấn thương sọ não", "chưa từng bị co giật").
+    // Cố ý không nhận chữ "không" đứng một mình, và bỏ qua "không" kết thúc câu hỏi viết thiếu dấu phẩy
+    // ("có sao không bị đau ngực quá"), để không bỏ sót ca cấp cứu thật.
+    private static final Pattern NEGATION_BEFORE = Pattern.compile(
+            "(?<!sao |duoc |phai |biet )\\b(khong (he )?|chua (tung |he )?)(bi|co) "
+                    + "((dau hieu|trieu chung|bieu hien) (bi )?)?$");
 
     private static Pattern anyOf(String... alternatives) {
         return Pattern.compile(String.join("|", alternatives));
@@ -114,11 +124,26 @@ public class RuleBasedChatAdvisor {
 
     public boolean isEmergency(String message) {
         String text = normalize(message);
-        if (EMERGENCY_PATTERN.matcher(text).find()) {
+        if (hasAffirmedMatch(EMERGENCY_PATTERN, text)) {
             return true;
         }
-        return CONTEXT_SENSITIVE_PATTERN.matcher(text).find()
+        return hasAffirmedMatch(CONTEXT_SENSITIVE_PATTERN, text)
                 && (!NON_ACUTE_CONTEXT.matcher(text).find() || ACUTE_ONSET.matcher(text).find());
+    }
+
+    /** Có ít nhất một từ khóa không bị phủ định; các từ khóa khác trong câu vẫn được xét riêng. */
+    private static boolean hasAffirmedMatch(Pattern pattern, String text) {
+        Matcher matcher = pattern.matcher(text);
+        int from = 0;
+        while (matcher.find(from)) {
+            if (!NEGATION_BEFORE.matcher(text.substring(0, matcher.start())).find()) {
+                return true;
+            }
+            // Dò tiếp từ ngay sau điểm bắt đầu (không phải điểm kết thúc): mẫu dài như "sung moi...kho tho"
+            // có thể nuốt mất một dấu hiệu khác không bị phủ định
+            from = matcher.start() + 1;
+        }
+        return false;
     }
 
     public ChatReplyResponse emergencyReply() {

@@ -3,7 +3,11 @@ export interface DailyStat {
   dayOfWeek: string;
   totalTickets: number;
   completedExaminations: number;
+  missedTickets: number; // nhỡ lượt hoặc đã huỷ
   avgWaitingMinutes: number | null; // null = chưa có dữ liệu
+  totalAppointments: number;
+  cancelledAppointments: number;
+  noShowAppointments: number;
 }
 
 export interface RoomStat {
@@ -31,7 +35,7 @@ export interface WaitPredictionAccuracy {
 }
 
 export interface DashboardOverview {
-  period: 'TODAY' | 'WEEK' | 'MONTH';
+  period: 'TODAY' | 'WEEK' | 'MONTH' | 'DAY';
   fromDate: string;
   toDate: string;
 
