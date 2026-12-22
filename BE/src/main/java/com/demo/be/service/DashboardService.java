@@ -34,14 +34,23 @@ public class DashboardService {
     private final ExaminationRoomRepository examinationRoomRepository;
     private final WorkScheduleRepository workScheduleRepository;
 
+    /** @param date nếu có thì chỉ thống kê riêng ngày này và bỏ qua {@code period} */
     @Transactional(readOnly = true)
-    public DashboardOverviewResponse getOverview(String period, Long roomId) {
+    public DashboardOverviewResponse getOverview(String period, Long roomId, LocalDate date) {
         LocalDate today = LocalDate.now();
         LocalDate fromDate;
         LocalDate toDate = today;
 
         String safePeriod = (period != null) ? period.trim().toUpperCase() : "WEEK";
+        if (date != null) {
+            safePeriod = date.equals(today) ? "TODAY" : "DAY";
+        }
         switch (safePeriod) {
+            case "DAY":
+                // DAY chỉ hợp lệ khi có ngày cụ thể
+                fromDate = (date != null) ? date : today;
+                toDate = fromDate;
+                break;
             case "TODAY":
                 fromDate = today;
                 break;
@@ -54,6 +63,10 @@ public class DashboardService {
                 fromDate = today.minusDays(6);
                 break;
         }
+
+        // Ngày dùng cho số ca đang chờ và lịch trực theo phòng
+        boolean specificDay = !toDate.equals(today);
+        LocalDate referenceDate = toDate;
 
         // 1. Lấy toàn bộ phiếu tiếp đón / vé khám trong khoảng thời gian
         List<QueueTicket> allTickets = queueTicketRepository.findByTicketDateBetween(fromDate, toDate);
@@ -146,14 +159,26 @@ public class DashboardService {
             long dayComp = dayTickets.stream()
                     .filter(t -> "COMPLETED".equalsIgnoreCase(t.getStatus()))
                     .count();
+            long dayMissed = dayTickets.stream()
+                    .filter(t -> "SKIPPED".equalsIgnoreCase(t.getStatus()) || "CANCELLED".equalsIgnoreCase(t.getStatus()))
+                    .count();
             Double dayWait = calculateAverageWaitMinutes(dayTickets);
+            List<Appointment> dayAppointments = appointments.stream()
+                    .filter(a -> dateCursor.equals(a.getAppointmentDate()))
+                    .collect(Collectors.toList());
 
             dailyStats.add(DailyStatDto.builder()
                     .date(dateCursor)
                     .dayOfWeek(getDayOfWeekVietnamese(dateCursor.getDayOfWeek()))
                     .totalTickets(dayTotal)
                     .completedExaminations(dayComp)
+                    .missedTickets(dayMissed)
                     .avgWaitingMinutes(dayWait)
+                    .totalAppointments(dayAppointments.size())
+                    .cancelledAppointments(dayAppointments.stream()
+                            .filter(a -> "CANCELLED".equalsIgnoreCase(a.getStatus())).count())
+                    .noShowAppointments(dayAppointments.stream()
+                            .filter(a -> "NO_SHOW".equalsIgnoreCase(a.getStatus())).count())
                     .build());
 
             cur = cur.plusDays(1);
@@ -161,9 +186,9 @@ public class DashboardService {
 
         // 6. Hiệu suất theo từng phòng khám (Room Stats)
         List<ExaminationRoom> rooms = examinationRoomRepository.findExamRooms();
-        // Gom các ca trực hôm nay (bỏ ca đã huỷ) theo phòng để xác định bác sĩ đang trực
+        // Gom các ca trực trong ngày (bỏ ca đã huỷ) theo phòng để xác định bác sĩ đang trực
         LocalTime nowTime = LocalTime.now();
-        Map<Long, List<WorkSchedule>> roomSchedulesToday = workScheduleRepository.findByWorkDate(today).stream()
+        Map<Long, List<WorkSchedule>> roomSchedulesOfDay = workScheduleRepository.findByWorkDate(referenceDate).stream()
                 .filter(ws -> ws.getExaminationRoom() != null && ws.getDoctor() != null)
                 .filter(ws -> !"CANCELLED".equalsIgnoreCase(ws.getStatus()))
                 .collect(Collectors.groupingBy(ws -> ws.getExaminationRoom().getId()));
@@ -179,14 +204,15 @@ public class DashboardService {
                     .filter(t -> "COMPLETED".equalsIgnoreCase(t.getStatus()))
                     .count();
             long rWaiting = roomTickets.stream()
-                    .filter(t -> today.equals(t.getTicketDate()) && "WAITING".equalsIgnoreCase(t.getStatus()))
+                    .filter(t -> referenceDate.equals(t.getTicketDate()) && "WAITING".equalsIgnoreCase(t.getStatus()))
                     .count();
 
             Double rAvgWait = calculateAverageWaitMinutes(roomTickets);
             double utilizationRate = (rTotal > 0) ? Math.round(((rComp * 100.0) / rTotal) * 10.0) / 10.0 : 0.0;
 
-            List<WorkSchedule> schedulesOfRoom = roomSchedulesToday.getOrDefault(room.getId(), List.of());
-            WorkSchedule onDuty = findOnDutySchedule(schedulesOfRoom, nowTime);
+            List<WorkSchedule> schedulesOfRoom = roomSchedulesOfDay.getOrDefault(room.getId(), List.of());
+            // Xem ngày khác hôm nay thì không có khái niệm "đang trực": liệt kê mọi bác sĩ có ca trong ngày
+            WorkSchedule onDuty = specificDay ? null : findOnDutySchedule(schedulesOfRoom, nowTime);
             String activeDoctor;
             String specialtyName = null;
             if (onDuty != null) {
@@ -194,6 +220,13 @@ public class DashboardService {
                 if (onDuty.getDoctor().getSpecialty() != null) {
                     specialtyName = onDuty.getDoctor().getSpecialty().getName();
                 }
+            } else if (specificDay && !schedulesOfRoom.isEmpty()) {
+                activeDoctor = schedulesOfRoom.stream()
+                        .sorted(Comparator.comparing(WorkSchedule::getStartTime,
+                                Comparator.nullsLast(Comparator.naturalOrder())))
+                        .map(ws -> ws.getDoctor().getFullName())
+                        .distinct()
+                        .collect(Collectors.joining(", "));
             } else {
                 activeDoctor = schedulesOfRoom.isEmpty() ? "Chưa phân công" : "Ngoài giờ trực";
             }

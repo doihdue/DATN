@@ -12,7 +12,7 @@ import java.util.Map;
 @AllArgsConstructor
 @Builder
 public class DashboardOverviewResponse {
-    private String period; // TODAY, WEEK, MONTH
+    private String period; // TODAY, WEEK, MONTH, DAY (một ngày cụ thể khác hôm nay)
     private LocalDate fromDate;
     private LocalDate toDate;
 

@@ -11,6 +11,12 @@ export class DashboardService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = 'http://localhost:8080/api/dashboard';
 
+  // Thống kê riêng một ngày (yyyy-MM-dd)
+  getOverviewByDate(date: string): Observable<ApiResponse<DashboardOverview>> {
+    const params = new HttpParams().set('date', date);
+    return this.http.get<ApiResponse<DashboardOverview>>(`${this.baseUrl}/overview`, { params });
+  }
+
   getOverview(period: 'TODAY' | 'WEEK' | 'MONTH' = 'WEEK', roomId?: number): Observable<ApiResponse<DashboardOverview>> {
     let params = new HttpParams().set('period', period);
     if (roomId) {
