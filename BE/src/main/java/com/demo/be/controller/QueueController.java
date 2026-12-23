@@ -138,6 +138,16 @@ public class QueueController {
         return ResponseEntity.ok(ApiResponse.success(ticket, "Đã kích hoạt ưu tiên khẩn cấp cho vé: " + ticket.getTicketNumber()));
     }
 
+    // 10b. Huỷ ưu tiên cấp cứu (bấm nhầm / đánh giá lại), bắt buộc có lý do
+    @PostMapping("/ticket/{ticketId}/emergency/cancel")
+    @PreAuthorize("hasAnyRole('STAFF', 'DOCTOR')")
+    public ResponseEntity<ApiResponse<QueueTicketResponse>> cancelEmergency(
+            @PathVariable Long ticketId,
+            @RequestParam(required = false) String reason) {
+        QueueTicketResponse ticket = queueService.cancelEmergency(ticketId, reason);
+        return ResponseEntity.ok(ApiResponse.success(ticket, "Đã huỷ ưu tiên cấp cứu cho vé: " + ticket.getTicketNumber()));
+    }
+
     // 11. Chuyển phòng khám (Điều phối tải hàng đợi)
     @PostMapping("/ticket/{ticketId}/transfer")
     @PreAuthorize("hasAnyRole('STAFF', 'DOCTOR', 'ADMIN')")

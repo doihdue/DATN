@@ -21,6 +21,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.mockito.Spy;
+import com.demo.be.dto.response.ShiftCoverageResponse;
+import com.demo.be.schedule.WorkloadPolicy;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -34,6 +39,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class WorkScheduleServiceTest {
 
     @Mock private WorkScheduleRepository workScheduleRepository;
@@ -43,6 +49,7 @@ class WorkScheduleServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private org.springframework.context.ApplicationEventPublisher eventPublisher;
     @Mock private jakarta.persistence.EntityManager entityManager;
+    @Spy private WorkloadPolicy workloadPolicy = new WorkloadPolicy(48, 12, 12, 60);
 
     @InjectMocks
     private WorkScheduleService service;
@@ -80,11 +87,7 @@ class WorkScheduleServiceTest {
                 .thenReturn(false);
         when(workScheduleRepository.hasRoomConflict(eq(room.getId()), eq(futureDate), any(), any(), isNull()))
                 .thenReturn(false);
-        when(workScheduleRepository.save(any(WorkSchedule.class))).thenAnswer(inv -> {
-            WorkSchedule ws = inv.getArgument(0);
-            ws.setId(100L);
-            return ws;
-        });
+        when(workScheduleRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
 
         WorkScheduleResponse res = service.createSchedule(req);
 
@@ -93,16 +96,20 @@ class WorkScheduleServiceTest {
         assertThat(res.getExaminationRoomId()).isEqualTo(room.getId());
         assertThat(res.getWorkDate()).isEqualTo(futureDate);
         assertThat(res.getStatus()).isEqualTo("AVAILABLE");
-        verify(workScheduleRepository).save(any(WorkSchedule.class));
+        // Chọn ca Sáng thì giờ lấy theo khung chuẩn 07:00–12:00
+        assertThat(res.getStartTime()).isEqualTo(LocalTime.of(7, 0));
+        assertThat(res.getEndTime()).isEqualTo(LocalTime.of(12, 0));
+        verify(workScheduleRepository).saveAll(anyList());
     }
 
     @Test
-    void createSchedule_startTimeAfterEndTime_throwsBadRequest() {
-        WorkScheduleRequest req = buildRequest(futureDate, LocalTime.of(16, 0), LocalTime.of(8, 0));
+    void createSchedule_timesNotMatchingTemplate_throwsBadRequest() {
+        WorkScheduleRequest req = buildRequest(futureDate, LocalTime.of(7, 30), LocalTime.of(12, 0));
+        req.setShiftType(null);
 
         assertThatThrownBy(() -> service.createSchedule(req))
                 .isInstanceOf(BadRequestException.class)
-                .hasMessageContaining("phải trước giờ kết thúc");
+                .hasMessageContaining("không đúng khung ca chuẩn");
     }
 
     @Test
@@ -171,9 +178,9 @@ class WorkScheduleServiceTest {
                 .endTime(LocalTime.of(12, 0))
                 .status("AVAILABLE")
                 .build();
-        when(workScheduleRepository.findDoctorSchedules(doctor.getId(), date1, date2))
+        when(workScheduleRepository.findDoctorSchedules(eq(doctor.getId()), any(), any()))
                 .thenReturn(List.of(conflictSchedule));
-        when(workScheduleRepository.filterSchedules(date1, date2, null, null, room.getId()))
+        when(workScheduleRepository.filterSchedules(any(), any(), isNull(), isNull(), eq(room.getId())))
                 .thenReturn(Collections.emptyList());
 
         when(workScheduleRepository.saveAll(anyList())).thenAnswer(inv -> {
@@ -289,5 +296,183 @@ class WorkScheduleServiceTest {
         assertThat(from.getCurrentBookedCount()).isEqualTo(4);
         assertThat(to.getCurrentBookedCount()).isEqualTo(30);
         assertThat(to.getStatus()).isEqualTo("FULL");
+    }
+
+    // ===== Khung ca khép kín, giới hạn giờ, độ phủ 24/24 =====
+
+    private WorkSchedule existing(long id, Doctor doc, LocalDate date, LocalTime start, LocalTime end) {
+        return WorkSchedule.builder().id(id).doctor(doc).examinationRoom(room).workDate(date)
+                .startTime(start).endTime(end).maxPatients(20).currentBookedCount(0).status("AVAILABLE").build();
+    }
+
+    private void stubDoctorAndRoom() {
+        when(doctorRepository.findById(doctor.getId())).thenReturn(Optional.of(doctor));
+        when(examinationRoomRepository.findById(room.getId())).thenReturn(Optional.of(room));
+        when(workScheduleRepository.saveAll(anyList())).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    @Test
+    void createNightShift_savesTwoSegmentsAcrossMidnight() {
+        stubDoctorAndRoom();
+        WorkScheduleRequest req = buildRequest(futureDate, LocalTime.of(22, 0), LocalTime.of(7, 0));
+        req.setShiftType("CA_ĐÊM");
+
+        service.createSchedule(req);
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<List<WorkSchedule>> captor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(workScheduleRepository).saveAll(captor.capture());
+        List<WorkSchedule> saved = captor.getValue();
+        assertThat(saved).hasSize(2);
+        assertThat(saved.get(0).getWorkDate()).isEqualTo(futureDate);
+        assertThat(saved.get(0).getStartTime()).isEqualTo(LocalTime.of(22, 0));
+        assertThat(saved.get(0).getEndTime()).isEqualTo(LocalTime.of(23, 59, 59));
+        assertThat(saved.get(1).getWorkDate()).isEqualTo(futureDate.plusDays(1));
+        assertThat(saved.get(1).getStartTime()).isEqualTo(LocalTime.MIDNIGHT);
+        assertThat(saved.get(1).getEndTime()).isEqualTo(LocalTime.of(7, 0));
+        assertThat(saved).allMatch(ws -> "CA_ĐÊM".equals(ws.getShiftType()));
+    }
+
+    @Test
+    void createSchedule_overWeeklyLimit_throwsBadRequest() {
+        stubDoctorAndRoom();
+        // Tuần sau: đã có 4 ngày Sáng + Chiều = 40 giờ, thêm 1 ngày Sáng + Chiều thành 50 giờ
+        LocalDate monday = WorkloadPolicy.weekStart(LocalDate.now()).plusWeeks(1);
+        List<WorkSchedule> week = new java.util.ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            week.add(existing(10 + i, doctor, monday.plusDays(i), LocalTime.of(7, 0), LocalTime.of(17, 0)));
+        }
+        week.add(existing(20, doctor, monday.plusDays(4), LocalTime.of(7, 0), LocalTime.of(12, 0)));
+        when(workScheduleRepository.findDoctorSchedules(eq(doctor.getId()), any(), any())).thenReturn(week);
+
+        WorkScheduleRequest req = buildRequest(monday.plusDays(4), LocalTime.of(12, 0), LocalTime.of(17, 0));
+        req.setShiftType("CA_CHIỀU");
+
+        assertThatThrownBy(() -> service.createSchedule(req))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("tối đa 48 giờ/tuần");
+        verify(workScheduleRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    void createSchedule_morningAfterNight_throwsBadRequest() {
+        stubDoctorAndRoom();
+        // Đêm hôm trước (22:00–07:00) rồi khám Sáng luôn: làm liên tục 14 giờ
+        when(workScheduleRepository.findDoctorSchedules(eq(doctor.getId()), any(), any())).thenReturn(List.of(
+                existing(30, doctor, futureDate.minusDays(1), LocalTime.of(22, 0), LocalTime.of(23, 59, 59)),
+                existing(31, doctor, futureDate, LocalTime.MIDNIGHT, LocalTime.of(7, 0))));
+
+        WorkScheduleRequest req = buildRequest(futureDate, LocalTime.of(7, 0), LocalTime.of(12, 0));
+
+        assertThatThrownBy(() -> service.createSchedule(req))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("làm liên tục 14 giờ");
+    }
+
+    @Test
+    void cancelSchedule_lastDoctorOfShift_isBlocked() {
+        WorkSchedule morning = existing(400, doctor, futureDate, LocalTime.of(7, 0), LocalTime.of(12, 0));
+        when(workScheduleRepository.findByIdForUpdate(400L)).thenReturn(Optional.of(morning));
+        when(workScheduleRepository.filterSchedules(any(), any(), isNull(), isNull(), isNull())).thenReturn(List.of(morning));
+
+        assertThatThrownBy(() -> service.cancelSchedule(400L, "Bác sĩ nghỉ ốm"))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("sẽ không còn bác sĩ nào trực");
+        assertThat(morning.getStatus()).isEqualTo("AVAILABLE");
+    }
+
+    @Test
+    void cancelSchedule_anotherDoctorStillCovers_isAllowed() {
+        Doctor other = Doctor.builder().id(2L).fullName("BS. Trần Thị Hoa").build();
+        WorkSchedule morning = existing(401, doctor, futureDate, LocalTime.of(7, 0), LocalTime.of(12, 0));
+        WorkSchedule otherMorning = existing(402, other, futureDate, LocalTime.of(7, 0), LocalTime.of(12, 0));
+        when(workScheduleRepository.findByIdForUpdate(401L)).thenReturn(Optional.of(morning));
+        when(workScheduleRepository.filterSchedules(any(), any(), isNull(), isNull(), isNull()))
+                .thenReturn(List.of(morning, otherMorning));
+        when(workScheduleRepository.save(any(WorkSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        WorkScheduleResponse res = service.cancelSchedule(401L, "Bác sĩ nghỉ ốm");
+
+        assertThat(res.getStatus()).isEqualTo("CANCELLED");
+    }
+
+    @Test
+    void cancelNightSegment_alsoCancelsOtherHalf() {
+        Doctor other = Doctor.builder().id(2L).fullName("BS. Trần Thị Hoa").build();
+        WorkSchedule first = existing(500, doctor, futureDate, LocalTime.of(22, 0), LocalTime.of(23, 59, 59));
+        first.setShiftType("CA_ĐÊM");
+        WorkSchedule second = existing(501, doctor, futureDate.plusDays(1), LocalTime.MIDNIGHT, LocalTime.of(7, 0));
+        second.setShiftType("CA_ĐÊM");
+        // Bác sĩ khác cũng trực đêm đó nên huỷ không làm trống ca
+        WorkSchedule otherFirst = existing(502, other, futureDate, LocalTime.of(22, 0), LocalTime.of(23, 59, 59));
+        WorkSchedule otherSecond = existing(503, other, futureDate.plusDays(1), LocalTime.MIDNIGHT, LocalTime.of(7, 0));
+        when(workScheduleRepository.findByIdForUpdate(500L)).thenReturn(Optional.of(first));
+        when(workScheduleRepository.findByIdForUpdate(501L)).thenReturn(Optional.of(second));
+        when(workScheduleRepository.findDoctorSchedules(doctor.getId(), futureDate.plusDays(1), futureDate.plusDays(1)))
+                .thenReturn(List.of(second));
+        when(workScheduleRepository.filterSchedules(any(), any(), isNull(), isNull(), isNull()))
+                .thenReturn(List.of(first, second, otherFirst, otherSecond));
+        when(workScheduleRepository.save(any(WorkSchedule.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.cancelSchedule(500L, "Đổi lịch");
+
+        assertThat(first.getStatus()).isEqualTo("CANCELLED");
+        assertThat(second.getStatus()).isEqualTo("CANCELLED");
+    }
+
+    @Test
+    void getCoverage_reportsGapsPerShift() {
+        WorkSchedule morning = existing(600, doctor, futureDate, LocalTime.of(7, 30), LocalTime.of(12, 0));
+        WorkSchedule afternoon = existing(601, doctor, futureDate, LocalTime.of(12, 0), LocalTime.of(17, 0));
+        when(workScheduleRepository.filterSchedules(futureDate, futureDate.plusDays(1), null, null, null))
+                .thenReturn(List.of(morning, afternoon));
+
+        List<ShiftCoverageResponse> coverage = service.getCoverage(futureDate, futureDate);
+
+        assertThat(coverage).hasSize(4);
+        ShiftCoverageResponse sang = coverage.get(0);
+        assertThat(sang.getShiftType()).isEqualTo("CA_SÁNG");
+        assertThat(sang.getCovered()).isFalse();
+        assertThat(sang.getGaps()).containsExactly("07:00–07:30");
+        assertThat(coverage.get(1).getCovered()).isTrue();
+        assertThat(coverage.get(1).getDoctorNames()).containsExactly(doctor.getFullName());
+        assertThat(coverage.get(2).getCovered()).isFalse();
+        assertThat(coverage.get(3).getShiftType()).isEqualTo("CA_ĐÊM");
+        assertThat(coverage.get(3).getCovered()).isFalse();
+    }
+
+    @Test
+    void updateSchedule_changeDoctor_checksNewDoctorWorkload() {
+        Doctor other = Doctor.builder().id(2L).fullName("BS. Trần Thị Hoa").build();
+        WorkSchedule morning = existing(700, doctor, futureDate, LocalTime.of(7, 0), LocalTime.of(12, 0));
+        morning.setShiftType("CA_SÁNG");
+        when(workScheduleRepository.findByIdForUpdate(700L)).thenReturn(Optional.of(morning));
+        when(doctorRepository.findById(2L)).thenReturn(Optional.of(other));
+        when(examinationRoomRepository.findById(room.getId())).thenReturn(Optional.of(room));
+        // Bác sĩ thay thế vừa trực đêm xong lúc 07:00 sáng nay
+        when(workScheduleRepository.findDoctorSchedules(eq(2L), any(), any())).thenReturn(List.of(
+                existing(701, other, futureDate.minusDays(1), LocalTime.of(22, 0), LocalTime.of(23, 59, 59)),
+                existing(702, other, futureDate, LocalTime.MIDNIGHT, LocalTime.of(7, 0))));
+
+        WorkScheduleRequest req = buildRequest(futureDate, LocalTime.of(7, 0), LocalTime.of(12, 0));
+        req.setDoctorId(2L);
+        req.setMaxPatients(20);
+
+        assertThatThrownBy(() -> service.updateSchedule(700L, req))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessageContaining("làm liên tục");
+        assertThat(morning.getDoctor()).isSameAs(doctor);
+    }
+
+    @Test
+    void getBookableSchedules_excludesNightShift() {
+        WorkSchedule evening = existing(800, doctor, futureDate, LocalTime.of(17, 0), LocalTime.of(22, 0));
+        WorkSchedule night = existing(801, doctor, futureDate, LocalTime.of(22, 0), LocalTime.of(23, 59, 59));
+        night.setShiftType("CA_ĐÊM");
+        when(workScheduleRepository.findBookableSchedules(any(), any(), any(), any())).thenReturn(List.of(evening, night));
+
+        List<WorkScheduleResponse> res = service.getBookableSchedules(futureDate, futureDate, null, null);
+
+        assertThat(res).extracting(WorkScheduleResponse::getId).containsExactly(800L);
     }
 }

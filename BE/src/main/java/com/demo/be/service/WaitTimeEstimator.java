@@ -9,6 +9,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import com.demo.be.schedule.BusinessDay;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
@@ -88,7 +89,8 @@ public class WaitTimeEstimator {
         LocalDate today = LocalDate.now();
         LocalTime now = LocalTime.now();
 
-        List<QueueTicket> roomTickets = queueTicketRepository.findRoomQueue(today, roomId);
+        // Vé theo ngày làm việc của hàng đợi (ca Đêm qua nửa đêm vẫn chung một ngày), ca trực theo ngày lịch
+        List<QueueTicket> roomTickets = queueTicketRepository.findRoomQueue(BusinessDay.today(), roomId);
         Optional<WorkSchedule> schedule = workScheduleService.findOnDutySchedule(roomId, today, now);
 
         Doctor doctor = schedule.map(WorkSchedule::getDoctor)
@@ -110,7 +112,7 @@ public class WaitTimeEstimator {
         List<Double> samples = new ArrayList<>();
         for (QueueTicket t : queueTicketRepository.findRecentDirectConsultations(
                 doctor.getId(), PageRequest.of(0, CONSULT_SAMPLE_SIZE))) {
-            long minutes = Duration.between(t.getStartTime(), t.getEndTime()).toMinutes();
+            long minutes = BusinessDay.minutesBetween(t.getStartTime(), t.getEndTime());
             if (minutes >= MIN_VALID_CONSULT_MINUTES && minutes <= MAX_VALID_CONSULT_MINUTES) {
                 samples.add((double) minutes);
             }
@@ -168,8 +170,7 @@ public class WaitTimeEstimator {
             if (status == null) continue;
             switch (status) {
                 case "IN_PROGRESS" -> {
-                    long elapsed = t.getStartTime() != null && !t.getStartTime().isAfter(now)
-                            ? Duration.between(t.getStartTime(), now).toMinutes() : 0;
+                    long elapsed = t.getStartTime() != null ? BusinessDay.minutesBetween(t.getStartTime(), now) : 0;
                     busyMinutes += Math.max(consultMinutes - elapsed, 1);
                 }
                 case "CALLED" -> busyMinutes += consultMinutes;
@@ -182,7 +183,7 @@ public class WaitTimeEstimator {
         // Cùng thứ tự với callNext: điểm ưu tiên giảm dần, giờ check-in tăng dần
         waiting.sort(Comparator
                 .comparing((QueueTicket t) -> t.getPriorityScore() != null ? t.getPriorityScore() : 0, Comparator.reverseOrder())
-                .thenComparing(QueueTicket::getCheckInTime, Comparator.nullsLast(Comparator.naturalOrder())));
+                .thenComparing(t -> BusinessDay.orderKey(t.getCheckInTime())));
 
         double perPatientAhead = consultMinutes * (1 - noShowRate);
         Map<Long, TicketForecast> forecasts = new HashMap<>();

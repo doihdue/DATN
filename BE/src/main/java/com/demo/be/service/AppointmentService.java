@@ -375,6 +375,10 @@ public class AppointmentService {
         if (schedule.getDoctor() == null) {
             throw new BadRequestException("Ca khám chưa có bác sĩ phụ trách");
         }
+        // Ca Đêm chỉ trực (lấy số tại quầy, cấp cứu), không mở đặt lịch online
+        if (com.demo.be.schedule.ShiftTemplate.isNightSegment(schedule.getShiftType(), schedule.getStartTime(), schedule.getEndTime())) {
+            throw new BadRequestException("Ca Đêm không nhận đặt lịch online, vui lòng chọn ca Sáng / Chiều / Tối");
+        }
         if (schedule.getWorkDate().isBefore(today)
                 || (schedule.getWorkDate().equals(today) && !schedule.getEndTime().isAfter(LocalTime.now()))) {
             throw new BadRequestException("Ca khám đã kết thúc, vui lòng chọn ca khác");

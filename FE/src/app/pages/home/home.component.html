@@ -502,9 +502,7 @@
                       @if (t.isEmergency) {
                         <span class="badge-emergency"><i class="bi bi-exclamation-triangle"></i> Cấp cứu</span>
                       }
-                      <a [routerLink]="['/doctor/examination', t.id]" class="btn-quick-examine" title="Vào khám ngay">
-                        <i class="bi bi-arrow-right-short"></i>
-                      </a>
+                      <!-- Chỉ để xem: muốn khám phải bấm Gọi Bệnh Nhân Kế Tiếp để đúng thứ tự ưu tiên -->
                     </div>
                   }
                 } @else {

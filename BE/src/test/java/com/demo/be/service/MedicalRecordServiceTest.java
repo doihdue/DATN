@@ -348,4 +348,23 @@ class MedicalRecordServiceTest {
         verify(queueTicketRepository, never()).save(any());
         verify(medicalRecordRepository, never()).save(any());
     }
+
+    // Chặn khám chen hàng: mở thẳng vé đang chờ (chưa gọi số) rồi lưu bệnh án
+    @Test
+    void createMedicalRecord_ticketNotCalledYet_isRejected() {
+        for (String status : List.of("WAITING", "SKIPPED", "CANCELLED")) {
+            ticket.setStatus(status);
+            when(queueTicketRepository.findById(ticket.getId())).thenReturn(Optional.of(ticket));
+            CreateMedicalRecordRequest request = CreateMedicalRecordRequest.builder()
+                    .patientId(patient.getId())
+                    .queueTicketId(ticket.getId())
+                    .finalDiagnosis("Viêm họng cấp")
+                    .build();
+
+            assertThatThrownBy(() -> service.createMedicalRecord(request))
+                    .isInstanceOf(BadRequestException.class);
+            assertThat(ticket.getStatus()).isEqualTo(status);
+        }
+        verify(medicalRecordRepository, never()).save(any(MedicalRecord.class));
+    }
 }

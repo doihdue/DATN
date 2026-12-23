@@ -7,6 +7,7 @@ import com.demo.be.exception.BadRequestException;
 import com.demo.be.exception.ResourceNotFoundException;
 import com.demo.be.model.*;
 import com.demo.be.realtime.RealtimeBroadcast;
+import com.demo.be.schedule.BusinessDay;
 import com.demo.be.repository.*;
 import com.demo.be.security.AccessGuard;
 import com.demo.be.service.WorkScheduleService;
@@ -75,8 +76,10 @@ public class QueueService {
     // staffDesk = false (bệnh nhân tự lấy số): bỏ qua mã bệnh nhân, bác sĩ, cờ cấp cứu, lịch hẹn
     // và không sửa hồ sơ bệnh nhân có sẵn, vì endpoint này không yêu cầu đăng nhập
     private QueueTicket issueTicket(CheckInRequest request, boolean staffDesk) {
+        // today: ngày lịch thật (tìm ca trực, lịch hẹn); queueDay: ngày làm việc của hàng đợi (từ 07:00 đến 07:00 hôm sau)
         LocalDate today = LocalDate.now();
         LocalTime now = LocalTime.now();
+        LocalDate queueDay = BusinessDay.today();
 
         // Bệnh nhân đăng nhập lấy số cho chính mình: gắn vé vào hồ sơ của tài khoản thay vì dò theo tên + SĐT,
         // tránh sinh hồ sơ trùng khi tên gõ trên form lệch với hồ sơ (dấu, viết tắt...)
@@ -106,7 +109,7 @@ public class QueueService {
                 throw new BadRequestException("Phòng " + room.getRoomNumber() + " không nhận lấy số khám trực tuyến");
             }
             // Giới hạn số vé online mỗi SĐT/ngày (người nhà dùng chung SĐT vẫn lấy được vài số)
-            long issuedForPhone = queueTicketRepository.countByTicketDateAndPatientPhone(today, request.getPatientPhone());
+            long issuedForPhone = queueTicketRepository.countByTicketDateAndPatientPhone(queueDay, request.getPatientPhone());
             if (issuedForPhone >= MAX_SELF_CHECK_INS_PER_PHONE_PER_DAY) {
                 throw new BadRequestException("Số điện thoại này đã lấy " + issuedForPhone
                         + " số trong hôm nay. Vui lòng liên hệ quầy tiếp đón để được hỗ trợ.");
@@ -207,7 +210,7 @@ public class QueueService {
 
         // Mỗi bệnh nhân chỉ giữ 1 số còn hiệu lực trong ngày
         Optional<QueueTicket> activeTicket = queueTicketRepository.findPatientActiveTickets(
-                today, patient.getId(), ACTIVE_TICKET_STATUSES).stream().findFirst();
+                queueDay, patient.getId(), ACTIVE_TICKET_STATUSES).stream().findFirst();
         if (activeTicket.isPresent()) {
             if (!staffDesk) {
                 // Endpoint công khai: không tiết lộ số vé / phòng của người khác cho ai chỉ biết họ tên + SĐT
@@ -222,7 +225,7 @@ public class QueueService {
         }
 
         // Sinh số thứ tự vé khám theo định dạng [Mã phòng]-[Số thứ tự trong ngày], ví dụ: P.101 -> P101-001
-        String ticketNumber = nextTicketNumber(room, today);
+        String ticketNumber = nextTicketNumber(room, queueDay);
 
         // Tính điểm ưu tiên (Priority Score Algorithm)
         int priorityScore = 0;
@@ -253,7 +256,7 @@ public class QueueService {
 
         QueueTicket ticket = QueueTicket.builder()
                 .ticketNumber(ticketNumber)
-                .ticketDate(today)
+                .ticketDate(queueDay)
                 .examinationRoom(room)
                 .slotSchedule(slotSchedule)
                 .doctor(doctor)
@@ -371,7 +374,7 @@ public class QueueService {
 
     @Transactional
     public QueueTicketResponse callNext(Long roomId) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = BusinessDay.today();
         ExaminationRoom room = examinationRoomRepository.findById(roomId)
                 .orElseThrow(() -> new ResourceNotFoundException("Phòng khám", "id", roomId));
         assertCurrentDoctorOnDutyInRoom(roomId);
@@ -411,7 +414,7 @@ public class QueueService {
             throw new BadRequestException("Chỉ vào khám được vé Đang gọi hoặc Có kết quả cận lâm sàng (trạng thái hiện tại: " + ticket.getStatus() + ")");
         }
 
-        LocalDate ticketDate = ticket.getTicketDate() != null ? ticket.getTicketDate() : LocalDate.now();
+        LocalDate ticketDate = ticket.getTicketDate() != null ? ticket.getTicketDate() : BusinessDay.today();
         List<QueueTicket> inProgress = queueTicketRepository.findRoomQueueByStatus(ticketDate, roomId, "IN_PROGRESS");
         if (!inProgress.isEmpty()) {
             throw new BadRequestException("Phòng đang khám " + inProgress.get(0).getTicketNumber() + ". Hãy hoàn tất bệnh nhân hiện tại trước.");
@@ -529,6 +532,45 @@ public class QueueService {
         return mapToResponse(saved);
     }
 
+    /**
+     * Huỷ ưu tiên cấp cứu (bấm nhầm hoặc đánh giá lại). Chỉ áp dụng khi bệnh nhân chưa được gọi vào khám.
+     * Trừ đúng 100 điểm đã cộng nên vé trở về vị trí cũ; lý do được ghi vào ghi chú của vé để tra cứu.
+     */
+    @Transactional
+    public QueueTicketResponse cancelEmergency(Long ticketId, String reason) {
+        QueueTicket ticket = queueTicketRepository.findById(ticketId)
+                .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "id", ticketId));
+        accessGuard.assertDoctorWorksInRoom(ticket.getExaminationRoom());
+
+        if (reason == null || reason.isBlank()) {
+            throw new BadRequestException("Vui lòng nhập lý do huỷ cấp cứu");
+        }
+        if (!Boolean.TRUE.equals(ticket.getIsEmergency())) {
+            throw new BadRequestException("Vé " + ticket.getTicketNumber() + " không ở trạng thái cấp cứu");
+        }
+        if (!"WAITING".equals(ticket.getStatus()) && !"SKIPPED".equals(ticket.getStatus())) {
+            throw new BadRequestException("Chỉ huỷ cấp cứu được khi bệnh nhân chưa được gọi vào khám (trạng thái hiện tại: "
+                    + ticket.getStatus() + ")");
+        }
+
+        ticket.setIsEmergency(false);
+        int currentScore = ticket.getPriorityScore() != null ? ticket.getPriorityScore() : 0;
+        ticket.setPriorityScore(Math.max(0, currentScore - 100));
+
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        String actor = auth != null ? auth.getName() : "hệ thống";
+        String note = String.format("[Huỷ cấp cứu %s bởi %s: %s]",
+                LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")), actor, reason.trim());
+        ticket.setNotes(ticket.getNotes() != null && !ticket.getNotes().isBlank() ? ticket.getNotes() + " " + note : note);
+
+        QueueTicket saved = queueTicketRepository.save(ticket);
+        recordWaitEstimate(saved);
+        log.info("-> Huỷ ưu tiên cấp cứu vé {} (lý do: {})", saved.getTicketNumber(), reason);
+
+        broadcastQueueEvent("TICKET_EMERGENCY_CANCELLED", saved, "Huỷ ưu tiên cấp cứu số " + saved.getTicketNumber());
+        return mapToResponse(saved);
+    }
+
     @Transactional
     public QueueTicketResponse transferTicket(Long ticketId, Long targetRoomId, String reason) {
         QueueTicket ticket = queueTicketRepository.findById(ticketId)
@@ -631,10 +673,11 @@ public class QueueService {
     }
 
     public List<QueueTicketResponse> getRecentTicketsToday() {
-        LocalDate today = LocalDate.now();
+        LocalDate today = BusinessDay.today();
         // Mỗi phòng chỉ dự đoán một lần cho cả danh sách
         Map<Long, WaitTimeEstimator.RoomForecast> forecasts = new HashMap<>();
-        return queueTicketRepository.findTop20ByTicketDateOrderByCheckInTimeDesc(today)
+        // Vé cấp sau có id lớn hơn: sắp theo id đúng thứ tự cấp kể cả khi ca Đêm qua nửa đêm
+        return queueTicketRepository.findTop20ByTicketDateOrderByIdDesc(today)
                 .stream()
                 .map(t -> mapToResponse(t, liveForecast(t, forecasts)))
                 .collect(Collectors.toList());
@@ -689,7 +732,7 @@ public class QueueService {
      */
     private RoomQueueOverviewResponse buildRoomOverview(ExaminationRoom room, Doctor doctor) {
         List<QueueTicket> allTickets = queueTicketRepository
-                .findRoomQueue(LocalDate.now(), room.getId());
+                .findRoomQueue(BusinessDay.today(), room.getId());
 
         QueueTicket examining = allTickets.stream()
                 .filter(t -> "IN_PROGRESS".equals(t.getStatus()))
@@ -770,12 +813,13 @@ public class QueueService {
     @Transactional(readOnly = true)
     public List<ClinicDisplayBoardResponse> getClinicDisplayBoard() {
         LocalDate today = LocalDate.now();
+        LocalDate queueDay = BusinessDay.today();
         List<ExaminationRoom> rooms = examinationRoomRepository.findExamRooms();
         List<ClinicDisplayBoardResponse> displayList = new ArrayList<>();
 
         for (ExaminationRoom room : rooms) {
             List<QueueTicket> tickets = queueTicketRepository
-                    .findRoomQueue(today, room.getId());
+                    .findRoomQueue(queueDay, room.getId());
 
             QueueTicket examining = tickets.stream()
                     .filter(t -> "IN_PROGRESS".equals(t.getStatus()))
@@ -817,7 +861,7 @@ public class QueueService {
 
     @Transactional(readOnly = true)
     public MyTicketStatusResponse getMyTicketStatus(String ticketNumber) {
-        LocalDate today = LocalDate.now();
+        LocalDate today = BusinessDay.today();
         QueueTicket ticket = queueTicketRepository.findByTicketNumberAndTicketDate(ticketNumber.trim().toUpperCase(), today)
                 .orElseThrow(() -> new ResourceNotFoundException("Vé khám", "mã số", ticketNumber));
 
@@ -863,7 +907,7 @@ public class QueueService {
 
     @Transactional(readOnly = true)
     public MyTicketStatusResponse getMyActiveTicket() {
-        LocalDate today = LocalDate.now();
+        LocalDate today = BusinessDay.today();
         List<QueueTicket> tickets = new ArrayList<>();
 
         // 1. Kiểm tra từ SecurityContext nếu người dùng đã đăng nhập
@@ -1049,8 +1093,9 @@ public class QueueService {
     // Thời gian chờ thực tế: từ lúc đưa ra dự đoán tới lúc được gọi
     private static void recordActualWait(QueueTicket ticket, LocalTime callTime) {
         LocalTime from = ticket.getEstimatedAt() != null ? ticket.getEstimatedAt() : ticket.getCheckInTime();
-        if (from != null && !callTime.isBefore(from)) {
-            ticket.setActualWaitingMinutes((int) java.time.Duration.between(from, callTime).toMinutes());
+        if (from != null) {
+            // Ca Đêm: lấy số 23:50, được gọi 00:10 vẫn tính đúng 20 phút
+            ticket.setActualWaitingMinutes((int) BusinessDay.minutesBetween(from, callTime));
         }
     }
 
@@ -1058,7 +1103,7 @@ public class QueueService {
     private WaitTimeEstimator.RoomForecast liveForecast(QueueTicket ticket,
                                                         Map<Long, WaitTimeEstimator.RoomForecast> cache) {
         if (!"WAITING".equals(ticket.getStatus()) || ticket.getExaminationRoom() == null
-                || !LocalDate.now().equals(ticket.getTicketDate())) {
+                || !BusinessDay.today().equals(ticket.getTicketDate())) {
             return null;
         }
         return cache.computeIfAbsent(ticket.getExaminationRoom().getId(), waitTimeEstimator::forecastRoom);

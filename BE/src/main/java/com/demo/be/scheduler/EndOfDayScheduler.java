@@ -8,6 +8,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.demo.be.schedule.BusinessDay;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -28,10 +29,11 @@ public class EndOfDayScheduler {
     private final QueueTicketRepository queueTicketRepository;
     private final LabOrderRepository labOrderRepository;
 
-    @Scheduled(cron = "${queue.end-of-day-cron:0 5 0 * * ?}")
+    // Chạy lúc 07:05, ngay sau giờ giao ca Đêm sang ca Sáng (ngày làm việc của hàng đợi bắt đầu 07:00)
+    @Scheduled(cron = "${queue.end-of-day-cron:0 5 7 * * ?}")
     public void runDaily() {
         try {
-            closeBefore(LocalDate.now());
+            closeBefore(BusinessDay.today());
         } catch (Exception e) {
             log.warn("-> [SCHEDULER] Lỗi khi chốt cuối ngày: {}", e.getMessage());
         }
@@ -39,7 +41,7 @@ public class EndOfDayScheduler {
 
     @Transactional
     public void closeBefore(LocalDate day) {
-        int orders = labOrderRepository.cancelUnfinishedBefore(day.atStartOfDay());
+        int orders = labOrderRepository.cancelUnfinishedBefore(day.atTime(BusinessDay.START));
         int tickets = queueTicketRepository.cancelUnfinishedBefore(day, UNFINISHED_TICKET_STATUSES);
         if (orders > 0 || tickets > 0) {
             log.info("-> Chốt cuối ngày: huỷ {} chỉ định xét nghiệm và đóng {} vé khám còn dang dở trước {}",

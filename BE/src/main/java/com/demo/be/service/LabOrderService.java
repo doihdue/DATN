@@ -53,6 +53,8 @@ public class LabOrderService {
             throw new BadRequestException("Ca khám của vé " + ticket.getTicketNumber() + " đã kết thúc, không thể gửi thêm chỉ định");
         }
         accessGuard.assertDoctorWorksInRoom(ticket.getExaminationRoom());
+        // Chưa gọi số thì chưa được chỉ định cận lâm sàng (tránh khám chen hàng)
+        MedicalRecordService.assertTicketCalledIn(ticket, "gửi chỉ định cận lâm sàng");
 
         Doctor doctor = accessGuard.currentDoctor().orElseGet(() -> resolveDoctor(request.getDoctorId()));
         if (doctor == null && ticket.getDoctor() != null) {

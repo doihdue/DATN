@@ -119,3 +119,25 @@ export interface BatchWorkScheduleResponse {
   createdSchedules: WorkSchedule[];
   conflictMessages: string[];
 }
+
+// Độ phủ một ca chuẩn (Sáng / Chiều / Tối / Đêm) của một ngày trên toàn phòng khám
+export interface ShiftCoverage {
+  date: string;
+  shiftType: string;
+  shiftLabel: string;
+  startTime: string;
+  endTime: string;
+  covered: boolean;
+  doctorNames: string[];
+  gaps: string[];
+}
+
+// Số giờ đã xếp của một bác sĩ trong tuần (giới hạn 48 giờ/tuần)
+export interface DoctorWorkload {
+  doctorId: number;
+  doctorName: string;
+  weekStart: string;
+  weekEnd: string;
+  hours: number;
+  maxHours: number;
+}

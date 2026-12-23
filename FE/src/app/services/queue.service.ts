@@ -79,6 +79,12 @@ export class QueueService {
     return this.http.post<ApiResponse<QueueTicket>>(`${this.baseUrl}/ticket/${ticketId}/emergency`, {});
   }
 
+  // Huỷ ưu tiên cấp cứu (bấm nhầm / đánh giá lại), bắt buộc có lý do
+  cancelEmergency(ticketId: number, reason: string): Observable<ApiResponse<QueueTicket>> {
+    return this.http.post<ApiResponse<QueueTicket>>(`${this.baseUrl}/ticket/${ticketId}/emergency/cancel`, null,
+      { params: { reason: reason.trim() } });
+  }
+
   transferTicket(ticketId: number, targetRoomId: number, reason?: string): Observable<ApiResponse<QueueTicket>> {
     const params: Record<string, string | number> = { targetRoomId };
     if (reason && reason.trim()) params['reason'] = reason.trim();

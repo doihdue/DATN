@@ -3,6 +3,8 @@ package com.demo.be.service;
 import com.demo.be.dto.request.BatchWorkScheduleRequest;
 import com.demo.be.dto.request.WorkScheduleRequest;
 import com.demo.be.dto.response.BatchWorkScheduleResponse;
+import com.demo.be.dto.response.DoctorWorkloadResponse;
+import com.demo.be.dto.response.ShiftCoverageResponse;
 import com.demo.be.dto.response.ExaminationRoomResponse;
 import com.demo.be.dto.response.WorkScheduleResponse;
 import com.demo.be.email.event.AppointmentCancelledEvent;
@@ -18,6 +20,10 @@ import com.demo.be.repository.DoctorRepository;
 import com.demo.be.repository.ExaminationRoomRepository;
 import com.demo.be.repository.UserRepository;
 import com.demo.be.repository.WorkScheduleRepository;
+import com.demo.be.schedule.CoverageCalculator;
+import com.demo.be.schedule.ShiftTemplate;
+import com.demo.be.schedule.TimeSlot;
+import com.demo.be.schedule.WorkloadPolicy;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
@@ -29,12 +35,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -49,6 +59,7 @@ public class WorkScheduleService {
     private final UserRepository userRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final EntityManager entityManager;
+    private final WorkloadPolicy workloadPolicy;
 
     @Transactional(readOnly = true)
     public List<WorkScheduleResponse> getSchedules(
@@ -84,13 +95,15 @@ public class WorkScheduleService {
                 .stream()
                 // Bỏ các ca hôm nay đã kết thúc
                 .filter(ws -> !ws.getWorkDate().equals(today) || ws.getEndTime().isAfter(now))
+                // Ca Đêm chỉ trực (lấy số tại quầy, cấp cứu), không mở đặt lịch online
+                .filter(ws -> !isNight(ws))
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
     }
 
     @Transactional
     public WorkScheduleResponse createSchedule(WorkScheduleRequest request) {
-        validateTimeRange(request);
+        ShiftTemplate template = resolveTemplate(request.getShiftType(), request.getStartTime(), request.getEndTime());
         validateNotPastDate(request.getWorkDate());
 
         Doctor doctor = doctorRepository.findById(request.getDoctorId())
@@ -98,49 +111,21 @@ public class WorkScheduleService {
 
         ExaminationRoom room = findExamRoom(request.getExaminationRoomId());
 
-        // 1. Kiểm tra xung đột lịch của Bác sĩ
-        boolean doctorConflict = workScheduleRepository.hasDoctorConflict(
-                doctor.getId(),
-                request.getWorkDate(),
-                request.getStartTime(),
-                request.getEndTime(),
-                null
-        );
-        if (doctorConflict) {
-            throw new BadRequestException("Bác sĩ " + doctor.getFullName() + 
-                    " đã có ca làm việc khác trùng hoặc giao nhau với khung giờ này ngày " + request.getWorkDate());
+        // Ca Đêm qua nửa đêm: 2 bản ghi (22:00–24:00 ngày D và 00:00–07:00 ngày D+1)
+        List<ShiftTemplate.Segment> segments = template.segments(request.getWorkDate());
+        for (ShiftTemplate.Segment segment : segments) {
+            assertNoConflict(doctor, room, segment, null);
         }
+        // Giới hạn giờ làm: 48 giờ/tuần, liên tục tối đa 12 giờ, nghỉ ít nhất 12 giờ
+        assertWorkload(doctor, segments.stream().map(TimeSlot::of).toList(), Set.of());
 
-        // 2. Kiểm tra xung đột Phòng khám
-        boolean roomConflict = workScheduleRepository.hasRoomConflict(
-                room.getId(),
-                request.getWorkDate(),
-                request.getStartTime(),
-                request.getEndTime(),
-                null
-        );
-        if (roomConflict) {
-            throw new BadRequestException("Phòng khám " + room.getRoomNumber() + " (" + room.getRoomName() + ")" +
-                    " đã được xếp ca cho bác sĩ khác trong khung giờ này ngày " + request.getWorkDate());
-        }
-
-
-        WorkSchedule schedule = WorkSchedule.builder()
-                .doctor(doctor)
-                .examinationRoom(room)
-                .workDate(request.getWorkDate())
-                .shiftType(request.getShiftType() != null ? request.getShiftType() : determineShiftType(request.getStartTime()))
-                .startTime(request.getStartTime())
-                .endTime(request.getEndTime())
-                .maxPatients(request.getMaxPatients())
-                .currentBookedCount(0)
-                .status("AVAILABLE")
-                .build();
-
-        WorkSchedule saved = workScheduleRepository.save(schedule);
-        log.info("-> Đã tạo lịch làm việc mới: Bác sĩ {} tại phòng {} ngày {}", 
-                doctor.getFullName(), room.getRoomNumber(), saved.getWorkDate());
-        return mapToResponse(saved);
+        List<WorkSchedule> toSave = segments.stream()
+                .map(segment -> buildSchedule(doctor, room, template, segment, request.getMaxPatients()))
+                .toList();
+        List<WorkSchedule> saved = workScheduleRepository.saveAll(toSave);
+        log.info("-> Đã tạo ca {} mới: Bác sĩ {} tại phòng {} ngày {}",
+                template.label(), doctor.getFullName(), room.getRoomNumber(), request.getWorkDate());
+        return mapToResponse(saved.get(0));
     }
 
     @Transactional
@@ -153,57 +138,60 @@ public class WorkScheduleService {
         if (ChronoUnit.DAYS.between(firstDate, lastDate) > 180) {
             throw new BadRequestException("Chỉ xếp được lịch trong khoảng tối đa 180 ngày (khoảng 6 tháng)");
         }
-        if (!request.getStartTime().isBefore(request.getEndTime())) {
-            throw new BadRequestException("Giờ bắt đầu (" + request.getStartTime() +
-                    ") phải trước giờ kết thúc (" + request.getEndTime() + ")");
-        }
+        ShiftTemplate template = resolveTemplate(request.getShiftType(), request.getStartTime(), request.getEndTime());
 
         Doctor doctor = doctorRepository.findById(request.getDoctorId())
                 .orElseThrow(() -> new ResourceNotFoundException("Bác sĩ", "id", request.getDoctorId()));
 
         ExaminationRoom room = findExamRoom(request.getExaminationRoomId());
 
-        String shiftType = request.getShiftType() != null && !request.getShiftType().isBlank()
-                ? request.getShiftType()
-                : determineShiftType(request.getStartTime());
-
-        // Tải trước các ca của bác sĩ và của phòng trong cả khoảng ngày (2 truy vấn),
-        // thay vì mỗi ngày lại truy vấn kiểm tra trùng 2 lần
-        List<WorkSchedule> doctorSchedules = workScheduleRepository
-                .findDoctorSchedules(doctor.getId(), firstDate, lastDate);
-        List<WorkSchedule> roomSchedules = workScheduleRepository
-                .filterSchedules(firstDate, lastDate, null, null, room.getId());
+        // Tải trước các ca của bác sĩ (trọn các tuần liên quan, để tính giờ/tuần) và của phòng trong cả khoảng ngày,
+        // thay vì mỗi ngày lại truy vấn kiểm tra trùng
+        List<WorkSchedule> doctorSchedules = new ArrayList<>(workScheduleRepository
+                .findDoctorSchedules(doctor.getId(), WorkloadPolicy.loadFrom(firstDate), WorkloadPolicy.loadTo(lastDate))
+                .stream().filter(ws -> !"CANCELLED".equals(ws.getStatus())).toList());
+        List<WorkSchedule> roomSchedules = new ArrayList<>(workScheduleRepository
+                .filterSchedules(firstDate, lastDate.plusDays(1), null, null, room.getId()));
+        List<TimeSlot> doctorSlots = new ArrayList<>(doctorSchedules.stream().map(TimeSlot::of).toList());
 
         List<WorkSchedule> newSchedules = new ArrayList<>();
         List<String> conflictMessages = new ArrayList<>();
+        int acceptedDays = 0;
 
         for (LocalDate date : workDates) {
-            // 1. Kiểm tra xung đột lịch Bác sĩ
-            if (hasOverlap(doctorSchedules, date, request.getStartTime(), request.getEndTime())) {
+            List<ShiftTemplate.Segment> segments = template.segments(date);
+
+            // 1. Kiểm tra xung đột lịch Bác sĩ (kể cả các ca vừa thêm trong lần xếp này)
+            if (segments.stream().anyMatch(s -> hasOverlap(doctorSchedules, s.date(), s.start(), s.end()))) {
                 conflictMessages.add("Ngày " + date + ": Bác sĩ " + doctor.getFullName() +
-                        " đã có ca làm việc khác trong khung giờ " + request.getStartTime() + " - " + request.getEndTime());
+                        " đã có ca làm việc khác trùng với ca " + template.label());
                 continue;
             }
 
             // 2. Kiểm tra xung đột Phòng khám
-            if (hasOverlap(roomSchedules, date, request.getStartTime(), request.getEndTime())) {
+            if (segments.stream().anyMatch(s -> hasOverlap(roomSchedules, s.date(), s.start(), s.end()))) {
                 conflictMessages.add("Ngày " + date + ": Phòng " + room.getRoomNumber() + " (" + room.getRoomName() + ")" +
-                        " đã được xếp ca cho bác sĩ khác trong khung giờ này");
+                        " đã được xếp ca cho bác sĩ khác trong ca " + template.label());
                 continue;
             }
 
-            // Không xung đột -> Tạo ca (lưu một lần ở cuối)
-            newSchedules.add(WorkSchedule.builder()
-                    .doctor(doctor)
-                    .examinationRoom(room)
-                    .workDate(date)
-                    .shiftType(shiftType)
-                    .startTime(request.getStartTime())
-                    .endTime(request.getEndTime())
-                    .maxPatients(request.getMaxPatients())
-                    .currentBookedCount(0)
-                    .status("AVAILABLE")
-                    .build());
+            // 3. Giới hạn giờ làm, cộng dồn cả các ngày đã nhận trong lần xếp này
+            List<TimeSlot> slots = segments.stream().map(TimeSlot::of).toList();
+            Optional<String> violation = workloadPolicy.findViolation(doctor.getFullName(), doctorSlots, slots);
+            if (violation.isPresent()) {
+                conflictMessages.add("Ngày " + date + ": " + violation.get());
+                continue;
+            }
+
+            // Hợp lệ -> nhận ca (lưu một lần ở cuối)
+            for (ShiftTemplate.Segment segment : segments) {
+                WorkSchedule ws = buildSchedule(doctor, room, template, segment, request.getMaxPatients());
+                newSchedules.add(ws);
+                doctorSchedules.add(ws);
+                roomSchedules.add(ws);
+            }
+            doctorSlots.addAll(slots);
+            acceptedDays++;
         }
         int totalRequested = workDates.size();
 
@@ -211,12 +199,12 @@ public class WorkScheduleService {
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
 
-        log.info("-> Xếp ca nhiều ngày hoàn tất: Bác sĩ {} tại phòng {}, tổng ngày: {}, tạo thành công: {}, xung đột: {}",
-                doctor.getFullName(), room.getRoomNumber(), totalRequested, createdSchedules.size(), conflictMessages.size());
+        log.info("-> Xếp ca {} nhiều ngày hoàn tất: Bác sĩ {} tại phòng {}, tổng ngày: {}, tạo thành công: {}, bị từ chối: {}",
+                template.label(), doctor.getFullName(), room.getRoomNumber(), totalRequested, acceptedDays, conflictMessages.size());
 
         return BatchWorkScheduleResponse.builder()
                 .totalRequested(totalRequested)
-                .successCount(createdSchedules.size())
+                .successCount(acceptedDays)
                 .conflictCount(conflictMessages.size())
                 .createdSchedules(createdSchedules)
                 .conflictMessages(conflictMessages)
@@ -225,7 +213,6 @@ public class WorkScheduleService {
 
     @Transactional
     public WorkScheduleResponse updateSchedule(Long id, WorkScheduleRequest request) {
-        validateTimeRange(request);
         WorkSchedule schedule = workScheduleRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Lịch làm việc", "id", id));
         if ("CANCELLED".equals(schedule.getStatus())) {
@@ -240,11 +227,33 @@ public class WorkScheduleService {
                 .orElseThrow(() -> new ResourceNotFoundException("Bác sĩ", "id", request.getDoctorId()));
         ExaminationRoom room = findExamRoom(request.getExaminationRoomId());
 
-        // Bệnh nhân đã đặt theo ngày giờ của ca: có lịch hẹn thì không cho đổi ngày/giờ, không giảm dưới số đã đặt
-        int booked = schedule.getCurrentBookedCount() != null ? schedule.getCurrentBookedCount() : 0;
+        boolean night = isNight(schedule);
+        Optional<WorkSchedule> pair = night ? findNightPair(schedule) : Optional.empty();
         boolean timeChanged = !schedule.getWorkDate().equals(request.getWorkDate())
                 || !schedule.getStartTime().equals(request.getStartTime())
                 || !schedule.getEndTime().equals(request.getEndTime());
+
+        // Các bản ghi sau khi sửa (ca Đêm gồm cả nửa còn lại)
+        ShiftTemplate newTemplate = null;
+        ShiftTemplate.Segment ownSegment;
+        if (night) {
+            if (timeChanged) {
+                throw new BadRequestException("Ca Đêm chỉ đổi được bác sĩ, phòng khám hoặc số bệnh nhân tối đa. "
+                        + "Muốn đổi ngày, hãy huỷ ca Đêm rồi xếp lại.");
+            }
+            ownSegment = new ShiftTemplate.Segment(schedule.getWorkDate(), schedule.getStartTime(), schedule.getEndTime());
+        } else if (timeChanged) {
+            newTemplate = resolveTemplate(request.getShiftType(), request.getStartTime(), request.getEndTime());
+            if (newTemplate.overnight()) {
+                throw new BadRequestException("Không đổi ca ngày thành ca Đêm được. Hãy huỷ ca này rồi xếp ca Đêm mới.");
+            }
+            ownSegment = newTemplate.segments(request.getWorkDate()).get(0);
+        } else {
+            ownSegment = new ShiftTemplate.Segment(schedule.getWorkDate(), schedule.getStartTime(), schedule.getEndTime());
+        }
+
+        // Bệnh nhân đã đặt theo ngày giờ của ca: có lịch hẹn thì không cho đổi ngày/giờ, không giảm dưới số đã đặt
+        int booked = schedule.getCurrentBookedCount() != null ? schedule.getCurrentBookedCount() : 0;
         if (booked > 0 && timeChanged) {
             throw new BadRequestException("Ca làm việc đã có " + booked + " bệnh nhân (đặt lịch hoặc lấy số tại quầy) nên không thể đổi ngày/giờ. "
                     + "Chỉ có thể đổi bác sĩ, phòng khám hoặc số bệnh nhân tối đa.");
@@ -254,33 +263,56 @@ public class WorkScheduleService {
         }
 
         // Kiểm tra trùng lịch, bỏ qua chính ca đang sửa
-        if (workScheduleRepository.hasDoctorConflict(doctor.getId(), request.getWorkDate(),
-                request.getStartTime(), request.getEndTime(), id)) {
-            throw new BadRequestException("Bác sĩ " + doctor.getFullName()
-                    + " đã có ca làm việc khác trùng hoặc giao nhau với khung giờ này ngày " + request.getWorkDate());
+        assertNoConflict(doctor, room, ownSegment, id);
+        pair.ifPresent(p -> assertNoConflict(doctor, room,
+                new ShiftTemplate.Segment(p.getWorkDate(), p.getStartTime(), p.getEndTime()), p.getId()));
+
+        List<WorkSchedule> group = new ArrayList<>();
+        group.add(schedule);
+        pair.ifPresent(group::add);
+        Set<Long> groupIds = group.stream().map(WorkSchedule::getId).collect(Collectors.toSet());
+
+        boolean doctorChanged = !schedule.getDoctor().getId().equals(doctor.getId());
+        if (doctorChanged || timeChanged) {
+            List<TimeSlot> newSlots = new ArrayList<>();
+            newSlots.add(TimeSlot.of(ownSegment));
+            pair.ifPresent(p -> newSlots.add(TimeSlot.of(p)));
+            assertWorkload(doctor, newSlots, groupIds);
         }
-        if (workScheduleRepository.hasRoomConflict(room.getId(), request.getWorkDate(),
-                request.getStartTime(), request.getEndTime(), id)) {
-            throw new BadRequestException("Phòng khám " + room.getRoomNumber() + " (" + room.getRoomName() + ")"
-                    + " đã được xếp ca cho bác sĩ khác trong khung giờ này ngày " + request.getWorkDate());
+        // Dời giờ/ngày không được làm một ca đang có người trực thành trống
+        if (timeChanged) {
+            assertCoverageKept(group, List.of(TimeSlot.of(ownSegment)));
         }
 
         // Đổi bác sĩ: lịch hẹn còn hiệu lực chuyển sang bác sĩ mới thay vì bị huỷ
-        if (!schedule.getDoctor().getId().equals(doctor.getId())) {
-            List<Appointment> activeAppointments = appointmentRepository
-                    .findByWorkScheduleIdAndStatusIn(id, List.of("PENDING", "CONFIRMED"));
-            activeAppointments.forEach(appointment -> appointment.setDoctor(doctor));
-            appointmentRepository.saveAll(activeAppointments);
+        if (doctorChanged) {
+            for (WorkSchedule ws : group) {
+                List<Appointment> activeAppointments = appointmentRepository
+                        .findByWorkScheduleIdAndStatusIn(ws.getId(), List.of("PENDING", "CONFIRMED"));
+                activeAppointments.forEach(appointment -> appointment.setDoctor(doctor));
+                appointmentRepository.saveAll(activeAppointments);
+            }
         }
 
         schedule.setDoctor(doctor);
         schedule.setExaminationRoom(room);
-        schedule.setWorkDate(request.getWorkDate());
-        schedule.setShiftType(request.getShiftType() != null ? request.getShiftType() : determineShiftType(request.getStartTime()));
-        schedule.setStartTime(request.getStartTime());
-        schedule.setEndTime(request.getEndTime());
+        schedule.setWorkDate(ownSegment.date());
+        if (newTemplate != null) {
+            schedule.setShiftType(newTemplate.code());
+        }
+        schedule.setStartTime(ownSegment.start());
+        schedule.setEndTime(ownSegment.end());
         schedule.setMaxPatients(request.getMaxPatients());
         schedule.setStatus(booked >= request.getMaxPatients() ? "FULL" : "AVAILABLE");
+
+        pair.ifPresent(p -> {
+            int pairBooked = p.getCurrentBookedCount() != null ? p.getCurrentBookedCount() : 0;
+            p.setDoctor(doctor);
+            p.setExaminationRoom(room);
+            p.setMaxPatients(Math.max(request.getMaxPatients(), pairBooked));
+            p.setStatus(pairBooked >= p.getMaxPatients() ? "FULL" : "AVAILABLE");
+            workScheduleRepository.save(p);
+        });
 
         WorkSchedule updated = workScheduleRepository.save(schedule);
         log.info("-> Đã cập nhật ca làm việc ID {}: Bác sĩ {} tại phòng {} ngày {}",
@@ -296,11 +328,30 @@ public class WorkScheduleService {
             throw new BadRequestException("Không thể hủy ca làm việc đã diễn ra (ngày " + schedule.getWorkDate() + ")");
         }
 
+        // Ca Đêm: huỷ cả hai nửa (nửa đã qua ngày thì giữ nguyên làm lịch sử)
+        List<WorkSchedule> group = new ArrayList<>();
+        group.add(schedule);
+        findNightPair(schedule)
+                .filter(p -> !p.getWorkDate().isBefore(LocalDate.now()))
+                .flatMap(p -> workScheduleRepository.findByIdForUpdate(p.getId()))
+                .ifPresent(group::add);
+
+        // Không cho huỷ nếu ca đó sẽ không còn bác sĩ nào trực
+        assertCoverageKept(group, List.of());
+
+        for (WorkSchedule ws : group) {
+            cancelOne(ws, reason);
+        }
+        log.info("-> Đã hủy ca làm việc ID {}. Lý do: {}", id, reason);
+        return mapToResponse(schedule);
+    }
+
+    private void cancelOne(WorkSchedule schedule, String reason) {
         schedule.setStatus("CANCELLED");
 
         // Huỷ theo các lịch hẹn online còn hiệu lực của ca này
         List<Appointment> activeAppointments = appointmentRepository
-                .findByWorkScheduleIdAndStatusIn(id, List.of("PENDING", "CONFIRMED"));
+                .findByWorkScheduleIdAndStatusIn(schedule.getId(), List.of("PENDING", "CONFIRMED"));
         for (Appointment appointment : activeAppointments) {
             appointment.setStatus("CANCELLED");
             appointment.setCancellationReason("Ca khám bị huỷ: " + reason);
@@ -313,10 +364,7 @@ public class WorkScheduleService {
         appointmentRepository.saveAll(activeAppointments);
         schedule.setCurrentBookedCount(Math.max(0,
                 (schedule.getCurrentBookedCount() != null ? schedule.getCurrentBookedCount() : 0) - activeAppointments.size()));
-
-        WorkSchedule updated = workScheduleRepository.save(schedule);
-        log.info("-> Đã hủy ca làm việc ID {}. Lý do: {}", id, reason);
-        return mapToResponse(updated);
+        workScheduleRepository.save(schedule);
     }
 
     @Transactional
@@ -327,13 +375,211 @@ public class WorkScheduleService {
             throw new BadRequestException("Không thể xóa ca làm việc đã diễn ra (ngày " + schedule.getWorkDate() + "), cần giữ lại để tra cứu lịch sử");
         }
 
-        if (schedule.getCurrentBookedCount() > 0) {
-            throw new BadRequestException("Không thể xóa ca làm việc vì đã có " + 
-                    schedule.getCurrentBookedCount() + " bệnh nhân đặt lịch hoặc lấy số. Hãy chọn Hủy ca!");
-        }
+        List<WorkSchedule> group = new ArrayList<>();
+        group.add(schedule);
+        findNightPair(schedule)
+                .filter(p -> !p.getWorkDate().isBefore(LocalDate.now()))
+                .ifPresent(group::add);
 
-        workScheduleRepository.delete(schedule);
+        for (WorkSchedule ws : group) {
+            int booked = ws.getCurrentBookedCount() != null ? ws.getCurrentBookedCount() : 0;
+            if (booked > 0) {
+                throw new BadRequestException("Không thể xóa ca làm việc vì đã có " +
+                        booked + " bệnh nhân đặt lịch hoặc lấy số. Hãy chọn Hủy ca!");
+            }
+        }
+        assertCoverageKept(group, List.of());
+
+        workScheduleRepository.deleteAll(group);
         log.info("-> Đã xóa hoàn toàn ca làm việc ID {}", id);
+    }
+
+    // =========================================================================
+    // Độ phủ ca trực 24/24 và số giờ làm trong tuần
+    // =========================================================================
+
+    /** Độ phủ từng ca (Sáng, Chiều, Tối, Đêm) của từng ngày trên toàn phòng khám. */
+    @Transactional(readOnly = true)
+    public List<ShiftCoverageResponse> getCoverage(LocalDate startDate, LocalDate endDate) {
+        if (endDate.isBefore(startDate)) {
+            throw new BadRequestException("Ngày kết thúc phải sau ngày bắt đầu");
+        }
+        if (ChronoUnit.DAYS.between(startDate, endDate) > 62) {
+            throw new BadRequestException("Chỉ xem độ phủ tối đa khoảng 2 tháng một lần");
+        }
+        List<WorkSchedule> active = workScheduleRepository.filterSchedules(startDate, endDate.plusDays(1), null, null, null)
+                .stream().filter(this::countsForCoverage).toList();
+
+        List<ShiftCoverageResponse> result = new ArrayList<>();
+        for (LocalDate d = startDate; !d.isAfter(endDate); d = d.plusDays(1)) {
+            for (ShiftTemplate template : ShiftTemplate.values()) {
+                LocalDateTime from = template.startAt(d);
+                LocalDateTime to = template.endAt(d);
+                List<WorkSchedule> inShift = active.stream().filter(ws -> TimeSlot.of(ws).overlaps(from, to)).toList();
+                List<TimeSlot> gaps = CoverageCalculator.gaps(inShift.stream().map(TimeSlot::of).toList(), from, to);
+                result.add(ShiftCoverageResponse.builder()
+                        .date(d)
+                        .shiftType(template.code())
+                        .shiftLabel(template.label())
+                        .startTime(template.start())
+                        .endTime(template.end())
+                        .covered(gaps.isEmpty())
+                        .doctorNames(inShift.stream().map(ws -> ws.getDoctor().getFullName()).distinct().toList())
+                        .gaps(gaps.stream().map(WorkScheduleService::formatRange).toList())
+                        .build());
+            }
+        }
+        return result;
+    }
+
+    /** Số giờ đã xếp của mọi bác sĩ trong tuần chứa ngày {@code date}. */
+    @Transactional(readOnly = true)
+    public List<DoctorWorkloadResponse> getWeeklyWorkload(LocalDate date) {
+        LocalDate monday = WorkloadPolicy.weekStart(date);
+        LocalDate sunday = monday.plusDays(6);
+        Map<Long, List<TimeSlot>> slotsByDoctor = workScheduleRepository.filterSchedules(monday, sunday, null, null, null)
+                .stream()
+                .filter(ws -> !"CANCELLED".equals(ws.getStatus()) && ws.getDoctor() != null)
+                .collect(Collectors.groupingBy(ws -> ws.getDoctor().getId(),
+                        Collectors.mapping(TimeSlot::of, Collectors.toList())));
+
+        return doctorRepository.findAll().stream()
+                .sorted(Comparator.comparing(Doctor::getFullName, Comparator.nullsLast(Comparator.naturalOrder())))
+                .map(doc -> DoctorWorkloadResponse.builder()
+                        .doctorId(doc.getId())
+                        .doctorName(doc.getFullName())
+                        .weekStart(monday)
+                        .weekEnd(sunday)
+                        .hours(Math.round(WorkloadPolicy.weekHours(slotsByDoctor.getOrDefault(doc.getId(), List.of()), monday) * 10) / 10.0)
+                        .maxHours(workloadPolicy.maxHoursPerWeek())
+                        .build())
+                .toList();
+    }
+
+    // =========================================================================
+    // Hỗ trợ khung ca, giới hạn giờ, độ phủ
+    // =========================================================================
+
+    /**
+     * Ca mới phải theo khung ca chuẩn: chọn theo mã ca (CA_SÁNG, CA_CHIỀU, CA_TỐI, CA_ĐÊM) thì giờ lấy theo khung,
+     * không có mã ca thì giờ gửi lên phải trùng đúng một khung.
+     */
+    private ShiftTemplate resolveTemplate(String shiftType, LocalTime start, LocalTime end) {
+        return ShiftTemplate.fromCode(shiftType)
+                .or(() -> ShiftTemplate.fromTimes(start, end))
+                .orElseThrow(() -> new BadRequestException("Giờ ca (" + start + " - " + end + ") không đúng khung ca chuẩn. "
+                        + "Chỉ xếp theo các ca: Sáng 07:00–12:00, Chiều 12:00–17:00, Tối 17:00–22:00, Đêm 22:00–07:00 hôm sau"));
+    }
+
+    private WorkSchedule buildSchedule(Doctor doctor, ExaminationRoom room, ShiftTemplate template,
+                                       ShiftTemplate.Segment segment, Integer maxPatients) {
+        return WorkSchedule.builder()
+                .doctor(doctor)
+                .examinationRoom(room)
+                .workDate(segment.date())
+                .shiftType(template.code())
+                .startTime(segment.start())
+                .endTime(segment.end())
+                .maxPatients(maxPatients)
+                .currentBookedCount(0)
+                .status("AVAILABLE")
+                .build();
+    }
+
+    private void assertNoConflict(Doctor doctor, ExaminationRoom room, ShiftTemplate.Segment segment, Long excludeId) {
+        if (workScheduleRepository.hasDoctorConflict(doctor.getId(), segment.date(), segment.start(), segment.end(), excludeId)) {
+            throw new BadRequestException("Bác sĩ " + doctor.getFullName()
+                    + " đã có ca làm việc khác trùng hoặc giao nhau với khung giờ này ngày " + segment.date());
+        }
+        if (workScheduleRepository.hasRoomConflict(room.getId(), segment.date(), segment.start(), segment.end(), excludeId)) {
+            throw new BadRequestException("Phòng khám " + room.getRoomNumber() + " (" + room.getRoomName() + ")"
+                    + " đã được xếp ca cho bác sĩ khác trong khung giờ này ngày " + segment.date());
+        }
+    }
+
+    private void assertWorkload(Doctor doctor, List<TimeSlot> added, Set<Long> excludeIds) {
+        LocalDate first = added.stream().map(s -> s.start().toLocalDate()).min(Comparator.naturalOrder()).orElseThrow();
+        LocalDate last = added.stream().map(s -> s.start().toLocalDate()).max(Comparator.naturalOrder()).orElseThrow();
+        List<TimeSlot> existing = workScheduleRepository
+                .findDoctorSchedules(doctor.getId(), WorkloadPolicy.loadFrom(first), WorkloadPolicy.loadTo(last))
+                .stream()
+                .filter(ws -> !"CANCELLED".equals(ws.getStatus()))
+                .filter(ws -> !excludeIds.contains(ws.getId()))
+                .map(TimeSlot::of)
+                .toList();
+        workloadPolicy.findViolation(doctor.getFullName(), existing, added).ifPresent(message -> {
+            throw new BadRequestException(message);
+        });
+    }
+
+    /**
+     * Bỏ các ca {@code removed} (thay bằng {@code replacement} nếu có) không được làm ca chuẩn nào
+     * đang có bác sĩ trực kín thành có khoảng trống. Chỉ xét phần ca chưa diễn ra.
+     */
+    private void assertCoverageKept(List<WorkSchedule> removed, List<TimeSlot> replacement) {
+        List<WorkSchedule> removedCounted = removed.stream().filter(this::countsForCoverage).toList();
+        if (removedCounted.isEmpty()) return;
+
+        LocalDate from = removedCounted.stream().map(WorkSchedule::getWorkDate).min(Comparator.naturalOrder()).orElseThrow().minusDays(1);
+        LocalDate to = removedCounted.stream().map(WorkSchedule::getWorkDate).max(Comparator.naturalOrder()).orElseThrow().plusDays(1);
+        Set<Long> removedIds = removed.stream().map(WorkSchedule::getId).collect(Collectors.toSet());
+
+        List<WorkSchedule> active = workScheduleRepository.filterSchedules(from, to, null, null, null)
+                .stream().filter(this::countsForCoverage).toList();
+        List<TimeSlot> before = active.stream().map(TimeSlot::of).toList();
+        List<TimeSlot> after = new ArrayList<>(active.stream()
+                .filter(ws -> !removedIds.contains(ws.getId())).map(TimeSlot::of).toList());
+        after.addAll(replacement);
+
+        LocalDateTime now = LocalDateTime.now();
+        for (WorkSchedule ws : removedCounted) {
+            TimeSlot slot = TimeSlot.of(ws);
+            for (LocalDate d = slot.start().toLocalDate().minusDays(1); !d.isAfter(slot.end().toLocalDate()); d = d.plusDays(1)) {
+                for (ShiftTemplate template : ShiftTemplate.values()) {
+                    LocalDateTime shiftFrom = template.startAt(d);
+                    LocalDateTime shiftTo = template.endAt(d);
+                    if (!slot.overlaps(shiftFrom, shiftTo) || !shiftTo.isAfter(now)) continue;
+                    LocalDateTime checkFrom = shiftFrom.isAfter(now) ? shiftFrom : now;
+                    if (CoverageCalculator.isCovered(before, checkFrom, shiftTo)
+                            && !CoverageCalculator.isCovered(after, checkFrom, shiftTo)) {
+                        throw new BadRequestException("Ca " + template.label() + " ngày " + d.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
+                                + " sẽ không còn bác sĩ nào trực. Hãy xếp bác sĩ khác vào ca này trước, "
+                                + "hoặc dùng Sửa ca để đổi sang bác sĩ khác thay vì huỷ.");
+                    }
+                }
+            }
+        }
+    }
+
+    /** Ca tính vào độ phủ 24/24: còn hiệu lực, có bác sĩ, ở phòng khám (không tính phòng cận lâm sàng). */
+    private boolean countsForCoverage(WorkSchedule ws) {
+        if ("CANCELLED".equals(ws.getStatus()) || ws.getDoctor() == null) return false;
+        ExaminationRoom room = ws.getExaminationRoom();
+        return room == null || room.getRoomType() == null || "KHAM".equals(room.getRoomType());
+    }
+
+    private boolean isNight(WorkSchedule ws) {
+        return ShiftTemplate.isNightSegment(ws.getShiftType(), ws.getStartTime(), ws.getEndTime());
+    }
+
+    /** Nửa còn lại của ca Đêm (22:00–24:00 ngày D đi với 00:00–07:00 ngày D+1), cùng bác sĩ và phòng. */
+    private Optional<WorkSchedule> findNightPair(WorkSchedule ws) {
+        if (!isNight(ws) || ws.getDoctor() == null) return Optional.empty();
+        boolean firstHalf = ShiftTemplate.DEM.start().equals(ws.getStartTime());
+        LocalDate pairDate = firstHalf ? ws.getWorkDate().plusDays(1) : ws.getWorkDate().minusDays(1);
+        LocalTime pairStart = firstHalf ? LocalTime.MIDNIGHT : ShiftTemplate.DEM.start();
+        Long roomId = ws.getExaminationRoom() != null ? ws.getExaminationRoom().getId() : null;
+        return workScheduleRepository.findDoctorSchedules(ws.getDoctor().getId(), pairDate, pairDate).stream()
+                .filter(p -> !p.getId().equals(ws.getId()))
+                .filter(p -> !"CANCELLED".equals(p.getStatus()))
+                .filter(p -> pairStart.equals(p.getStartTime()) && isNight(p))
+                .filter(p -> roomId == null || (p.getExaminationRoom() != null && roomId.equals(p.getExaminationRoom().getId())))
+                .findFirst();
+    }
+
+    private static String formatRange(TimeSlot slot) {
+        DateTimeFormatter hm = DateTimeFormatter.ofPattern("HH:mm");
+        return slot.start().format(hm) + "–" + slot.end().format(hm);
     }
 
     @Transactional(readOnly = true)
@@ -359,13 +605,6 @@ public class WorkScheduleService {
         return room;
     }
 
-    private void validateTimeRange(WorkScheduleRequest request) {
-        if (!request.getStartTime().isBefore(request.getEndTime())) {
-            throw new BadRequestException("Giờ bắt đầu (" + request.getStartTime() + 
-                    ") phải trước giờ kết thúc (" + request.getEndTime() + ")");
-        }
-    }
-
     private void validateNotPastDate(LocalDate workDate) {
         if (workDate.isBefore(LocalDate.now())) {
             throw new BadRequestException("Không thể xếp ca vào ngày đã qua (" + workDate + ")");
@@ -383,16 +622,6 @@ public class WorkScheduleService {
             throw new BadRequestException("Tài khoản hiện tại không gắn với hồ sơ bác sĩ");
         }
         return doctor;
-    }
-
-    private String determineShiftType(LocalTime startTime) {
-        if (startTime.getHour() < 12) {
-            return "CA_SÁNG";
-        } else if (startTime.getHour() < 18) {
-            return "CA_CHIỀU";
-        } else {
-            return "CA_TỐI";
-        }
     }
 
     // Ca chưa huỷ nào cùng ngày có khung giờ giao nhau với [startTime, endTime)

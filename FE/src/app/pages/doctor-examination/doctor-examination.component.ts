@@ -1,5 +1,5 @@
 import { Component, OnInit, OnDestroy, HostListener, inject, signal, computed } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { CommonModule, Location } from '@angular/common';
 import { Subscription, debounceTime, filter } from 'rxjs';
 import { RealtimeService, REALTIME_TOPICS, QueueEvent, LabEvent } from '../../services/realtime.service';
 import { FormsModule } from '@angular/forms';
@@ -68,6 +68,7 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
 
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly location = inject(Location);
   private readonly medicalService = inject(MedicalRecordService);
   private readonly categoryService = inject(MedicineCategoryService);
   private readonly queueService = inject(QueueService);
@@ -311,6 +312,18 @@ export class DoctorExaminationComponent implements OnInit, OnDestroy {
       next: res => {
         if (res.data) {
           const t: QueueTicket = res.data;
+          // Mở thẳng vé chưa được gọi (gõ URL / link cũ): không cho khám chen hàng, quay về bệnh nhân đang khám của phòng
+          if (t.status === 'WAITING' || t.status === 'SKIPPED' || t.status === 'CANCELLED') {
+            this.showAlert(t.status === 'CANCELLED'
+              ? `Lượt khám #${t.ticketNumber} đã bị huỷ.`
+              : `Bệnh nhân #${t.ticketNumber} chưa được gọi. Hãy gọi số ở màn Gọi khám bệnh để giữ đúng thứ tự hàng đợi.`, 'danger');
+            this.currentTicket.set(null);
+            this.ticketId.set(null);
+            try { sessionStorage.removeItem('currentExaminingTicket'); } catch {}
+            this.location.replaceState('/doctor/examination');
+            this.loadActiveExaminingTicket();
+            return;
+          }
           this.currentTicket.set(t);
           if (t.examinationRoomId) this.activeRoomId.set(t.examinationRoomId);
           if (t.patientId) {
