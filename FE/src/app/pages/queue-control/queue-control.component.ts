@@ -420,6 +420,10 @@ import { RouterLink } from '@angular/router';
                           <button class="btn btn-sm btn-outline-danger" (click)="openEmergencyModal(t)" title="Gắn cờ ưu tiên cấp cứu">
                             <i class="bi bi-lightning-fill"></i> Khẩn cấp
                           </button>
+                        } @else {
+                          <button class="btn btn-sm btn-outline-muted" (click)="openCancelEmergencyModal(t)" title="Huỷ ưu tiên cấp cứu (bấm nhầm / đánh giá lại)">
+                            <i class="bi bi-arrow-counterclockwise"></i> Huỷ cấp cứu
+                          </button>
                         }
                         <!-- Chuyển phòng khám (Điều phối tải) -->
                         <button class="btn btn-sm btn-outline-primary" (click)="openTransferModal(t)" title="Chuyển sang phòng khám khác để giảm tải">
@@ -491,6 +495,9 @@ import { RouterLink } from '@angular/router';
                         <div class="row-patient-name">
                           <strong>{{ t.patientName }}</strong>
                           <span class="badge badge-skipped">Vắng mặt</span>
+                          @if (t.isEmergency) {
+                            <span class="badge badge-emergency"><i class="bi bi-exclamation-octagon-fill"></i> CẤP CỨU</span>
+                          }
                         </div>
                         <div class="row-patient-meta">
                           <span>SĐT: {{ t.patientPhone }}</span>
@@ -510,6 +517,11 @@ import { RouterLink } from '@angular/router';
                         } @else {
                           <button class="btn btn-sm btn-outline" (click)="requeueTicket(t.id)" title="Người bệnh đã quay lại: xếp lên đầu hàng chờ để bác sĩ gọi lượt tiếp theo">
                             <i class="bi bi-arrow-counterclockwise"></i> Đưa lại hàng đợi
+                          </button>
+                        }
+                        @if (t.isEmergency) {
+                          <button class="btn btn-sm btn-outline-muted" (click)="openCancelEmergencyModal(t)" title="Huỷ ưu tiên cấp cứu (bấm nhầm / đánh giá lại)">
+                            <i class="bi bi-arrow-counterclockwise"></i> Huỷ cấp cứu
                           </button>
                         }
                         <button class="btn btn-sm btn-outline-primary" (click)="openTransferModal(t)" title="Chuyển sang phòng khác">
@@ -711,6 +723,7 @@ import { RouterLink } from '@angular/router';
                   <li>Cộng thêm <strong>+100 điểm ưu tiên</strong>, đưa bệnh nhân lên <strong>đầu danh sách chờ (vị trí gọi số tiếp theo)</strong>.</li>
                   <li>Hiển thị cờ đỏ cảnh báo <strong>[CẤP CỨU]</strong> trên màn hình gọi số của bác sĩ và bảng TV sảnh chờ.</li>
                   <li>Lượt khám tiếp theo sẽ ưu tiên mời bệnh nhân này vào phòng khám ngay lập tức.</li>
+                  <li>Nếu bấm nhầm: có nút <strong>Hoàn tác trong 10 giây</strong>, sau đó vẫn huỷ được bằng nút <strong>Huỷ cấp cứu</strong> (cần ghi lý do) khi bệnh nhân chưa được gọi.</li>
                 </ul>
               </div>
 
@@ -733,6 +746,62 @@ import { RouterLink } from '@angular/router';
               </button>
             </div>
           </div>
+        </div>
+      }
+
+      <!-- Modal Huỷ Ưu Tiên Cấp Cứu (bấm nhầm / đánh giá lại) -->
+      @if (showCancelEmergencyModal() && activeCancelEmergencyTicket()) {
+        <div class="modal-backdrop" (click)="closeCancelEmergencyModal()">
+          <div class="modal-dialog modal-sm-custom" (click)="$event.stopPropagation()">
+            <div class="modal-header">
+              <h2 class="modal-title">
+                <i class="bi bi-arrow-counterclockwise"></i> Huỷ Ưu Tiên Cấp Cứu
+              </h2>
+              <button class="modal-close-btn" (click)="closeCancelEmergencyModal()">×</button>
+            </div>
+            <div class="modal-body">
+              <p class="cancel-prompt">
+                Huỷ cờ cấp cứu của số <strong>{{ activeCancelEmergencyTicket()?.ticketNumber }}</strong>
+                - bệnh nhân <strong>{{ activeCancelEmergencyTicket()?.patientName }}</strong>?
+                Điểm ưu tiên trừ lại 100, bệnh nhân trở về vị trí cũ trong hàng đợi.
+              </p>
+              <div class="form-group">
+                <label class="form-label">Lý do huỷ <span class="text-danger">*</span></label>
+                <input
+                  type="text"
+                  [(ngModel)]="cancelEmergencyReason"
+                  placeholder="Ví dụ: Bấm nhầm, Đánh giá lại không nguy kịch..."
+                  class="form-control"
+                />
+              </div>
+            </div>
+            <div class="modal-footer">
+              <button class="btn btn-outline" (click)="closeCancelEmergencyModal()">Quay Lại</button>
+              <button
+                class="btn btn-danger"
+                [disabled]="submittingCancelEmergency() || !cancelEmergencyReason.trim()"
+                (click)="confirmCancelEmergency()"
+              >
+                @if (submittingCancelEmergency()) {
+                  <span class="spinner-sm"></span> Đang huỷ...
+                } @else {
+                  <i class="bi bi-check-circle-fill"></i> Xác Nhận Huỷ Cấp Cứu
+                }
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- Thanh hoàn tác ngay sau khi chuyển cấp cứu (chống bấm nhầm) -->
+      @if (emergencyUndo(); as undo) {
+        <div class="emergency-undo-bar" role="status">
+          <i class="bi bi-exclamation-octagon-fill text-danger"></i>
+          <span>Đã chuyển <strong>{{ undo.ticketNumber }}</strong> thành cấp cứu.</span>
+          <button class="btn btn-sm btn-light" [disabled]="submittingCancelEmergency()" (click)="undoEmergency()">
+            <i class="bi bi-arrow-counterclockwise"></i> Hoàn tác ({{ undo.secondsLeft }}s)
+          </button>
+          <button class="undo-close" (click)="clearEmergencyUndo()" title="Đóng" aria-label="Đóng">×</button>
         </div>
       }
     </div>
@@ -1558,6 +1627,39 @@ import { RouterLink } from '@angular/router';
       margin-bottom: 1rem;
     }
 
+    /* Thanh hoàn tác cấp cứu */
+    .emergency-undo-bar {
+      position: fixed;
+      left: 50%;
+      bottom: 1.5rem;
+      transform: translateX(-50%);
+      z-index: 1100;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.7rem 0.9rem 0.7rem 1.1rem;
+      background: #1f2937;
+      color: #fff;
+      border-radius: 10px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+      font-size: 0.9rem;
+    }
+    .emergency-undo-bar .btn-light {
+      background: #fff;
+      color: #b91c1c;
+      border: none;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .emergency-undo-bar .undo-close {
+      background: none;
+      border: none;
+      color: #9ca3af;
+      font-size: 1.2rem;
+      line-height: 1;
+      cursor: pointer;
+    }
+
     /* Emergency Confirmation Modal */
     .modal-emergency-custom {
       max-width: 490px;
@@ -1735,6 +1837,15 @@ export class QueueControlComponent implements OnInit, OnDestroy {
   readonly activeEmergencyTicket = signal<QueueTicket | null>(null);
   readonly submittingEmergency = signal(false);
 
+  // Huỷ cấp cứu: hộp nhập lý do + thanh hoàn tác 10 giây sau khi vừa chuyển cấp cứu
+  readonly showCancelEmergencyModal = signal(false);
+  readonly activeCancelEmergencyTicket = signal<QueueTicket | null>(null);
+  readonly submittingCancelEmergency = signal(false);
+  cancelEmergencyReason: string = '';
+  readonly emergencyUndo = signal<{ ticketId: number; ticketNumber: string; secondsLeft: number } | null>(null);
+  private emergencyUndoTimer: any = null;
+  private static readonly EMERGENCY_UNDO_SECONDS = 10;
+
   readonly alertMessage = signal<string | null>(null);
   readonly alertType = signal<'success' | 'danger'>('success');
 
@@ -1771,6 +1882,7 @@ export class QueueControlComponent implements OnInit, OnDestroy {
     if (this.pollingTimer) {
       clearInterval(this.pollingTimer);
     }
+    this.clearEmergencyUndo();
     this.realtimeSubs.forEach(s => s.unsubscribe());
   }
 
@@ -1971,8 +2083,8 @@ export class QueueControlComponent implements OnInit, OnDestroy {
     this.queueService.setEmergency(ticket.id).subscribe({
       next: res => {
         this.submittingEmergency.set(false);
-        this.showAlert(`Đã kích hoạt ưu tiên khẩn cấp cho số ${res.data?.ticketNumber}!`, 'success');
         this.closeEmergencyModal();
+        this.startEmergencyUndo(ticket.id, res.data?.ticketNumber ?? ticket.ticketNumber);
         this.fetchOverview(false);
         this.loadDisplayBoardCounts();
       },
@@ -1981,6 +2093,71 @@ export class QueueControlComponent implements OnInit, OnDestroy {
         this.showAlert(err.error?.message || 'Lỗi khi kích hoạt ưu tiên cấp cứu', 'danger');
       }
     });
+  }
+
+  // --- Huỷ ưu tiên cấp cứu ---
+  openCancelEmergencyModal(ticket: QueueTicket): void {
+    this.cancelEmergencyReason = '';
+    this.activeCancelEmergencyTicket.set(ticket);
+    this.showCancelEmergencyModal.set(true);
+  }
+
+  closeCancelEmergencyModal(): void {
+    this.showCancelEmergencyModal.set(false);
+    this.activeCancelEmergencyTicket.set(null);
+  }
+
+  confirmCancelEmergency(): void {
+    const ticket = this.activeCancelEmergencyTicket();
+    const reason = this.cancelEmergencyReason.trim();
+    if (!ticket || !reason) return;
+    this.submitCancelEmergency(ticket.id, reason, () => this.closeCancelEmergencyModal());
+  }
+
+  /** Nút Hoàn tác trên thanh 10 giây: huỷ ngay, lý do ghi sẵn là bấm nhầm. */
+  undoEmergency(): void {
+    const undo = this.emergencyUndo();
+    if (!undo) return;
+    this.submitCancelEmergency(undo.ticketId, 'Bấm nhầm (hoàn tác)', () => this.clearEmergencyUndo());
+  }
+
+  private submitCancelEmergency(ticketId: number, reason: string, onDone: () => void): void {
+    this.submittingCancelEmergency.set(true);
+    this.queueService.cancelEmergency(ticketId, reason).subscribe({
+      next: res => {
+        this.submittingCancelEmergency.set(false);
+        onDone();
+        if (this.emergencyUndo()?.ticketId === ticketId) this.clearEmergencyUndo();
+        this.showAlert(`Đã huỷ ưu tiên cấp cứu cho số ${res.data?.ticketNumber}`, 'success');
+        this.fetchOverview(false);
+        this.loadDisplayBoardCounts();
+      },
+      error: err => {
+        this.submittingCancelEmergency.set(false);
+        this.showAlert(err.error?.message || 'Lỗi khi huỷ ưu tiên cấp cứu', 'danger');
+      }
+    });
+  }
+
+  private startEmergencyUndo(ticketId: number, ticketNumber: string): void {
+    this.clearEmergencyUndo();
+    this.emergencyUndo.set({ ticketId, ticketNumber, secondsLeft: QueueControlComponent.EMERGENCY_UNDO_SECONDS });
+    this.emergencyUndoTimer = setInterval(() => {
+      const cur = this.emergencyUndo();
+      if (!cur || cur.secondsLeft <= 1) {
+        this.clearEmergencyUndo();
+      } else {
+        this.emergencyUndo.set({ ...cur, secondsLeft: cur.secondsLeft - 1 });
+      }
+    }, 1000);
+  }
+
+  clearEmergencyUndo(): void {
+    if (this.emergencyUndoTimer) {
+      clearInterval(this.emergencyUndoTimer);
+      this.emergencyUndoTimer = null;
+    }
+    this.emergencyUndo.set(null);
   }
 
 

@@ -65,6 +65,8 @@ public class MedicalRecordService {
                     .orElseThrow(() -> new ResourceNotFoundException("Phiếu khám hàng đợi", "id", request.getQueueTicketId()));
             // Bác sĩ chỉ lưu hồ sơ cho vé thuộc phòng mình trực hôm nay
             accessGuard.assertDoctorWorksInRoom(queueTicket.getExaminationRoom());
+            // Giữ đúng thứ tự hàng đợi: bệnh nhân phải được gọi vào khám (gọi số) rồi mới lưu / hoàn tất bệnh án
+            assertTicketCalledIn(queueTicket, "lưu bệnh án");
 
             // Ưu tiên tuyệt đối lấy bệnh nhân liên kết với vé khám đang phục vụ
             if (queueTicket.getPatient() != null) {
@@ -352,5 +354,20 @@ public class MedicalRecordService {
 
         // Không đoán bừa bác sĩ (trước đây tải toàn bộ bác sĩ rồi lấy người đầu tiên); để nơi gọi tự xử lý
         return null;
+    }
+
+    /**
+     * Vé chưa được gọi (đang chờ / nhỡ lượt) hoặc đã huỷ thì không được khám: nếu không, bác sĩ có thể mở thẳng
+     * vé của người đứng sau và hoàn tất trước, bỏ qua thứ tự ưu tiên của hàng đợi.
+     */
+    static void assertTicketCalledIn(QueueTicket ticket, String action) {
+        String status = ticket.getStatus();
+        if ("WAITING".equals(status) || "SKIPPED".equals(status)) {
+            throw new BadRequestException("Bệnh nhân số " + ticket.getTicketNumber() + " chưa được gọi vào khám nên chưa thể "
+                    + action + ". Hãy gọi số ở màn Gọi khám bệnh để giữ đúng thứ tự hàng đợi.");
+        }
+        if ("CANCELLED".equals(status)) {
+            throw new BadRequestException("Lượt khám số " + ticket.getTicketNumber() + " đã bị huỷ, không thể " + action);
+        }
     }
 }

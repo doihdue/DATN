@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
-import { BatchStaffShiftRequest, BatchStaffShiftResponse, ExaminationRoom, LabTech, StaffShift, StaffShiftRequest, WorkSchedule, WorkScheduleRequest, BatchWorkScheduleRequest, BatchWorkScheduleResponse } from '../models/schedule.model';
+import { BatchStaffShiftRequest, BatchStaffShiftResponse, ExaminationRoom, LabTech, StaffShift, StaffShiftRequest, WorkSchedule, WorkScheduleRequest, BatchWorkScheduleRequest, BatchWorkScheduleResponse, ShiftCoverage, DoctorWorkload } from '../models/schedule.model';
 import { ApiResponse } from '../models/auth.models';
 
 @Injectable({
@@ -56,6 +56,17 @@ export class ScheduleService {
     let params = new HttpParams();
     if (reason) params = params.set('reason', reason);
     return this.http.patch<ApiResponse<WorkSchedule>>(`${this.baseUrl}/admin/work-schedules/${id}/cancel`, null, { params });
+  }
+
+  // Độ phủ ca trực 24/24 của toàn phòng khám theo từng ngày, từng ca
+  getCoverage(startDate: string, endDate: string): Observable<ApiResponse<ShiftCoverage[]>> {
+    return this.http.get<ApiResponse<ShiftCoverage[]>>(`${this.baseUrl}/admin/work-schedules/coverage`,
+      { params: { startDate, endDate } });
+  }
+
+  // Số giờ đã xếp của từng bác sĩ trong tuần chứa ngày date
+  getWeeklyWorkload(date: string): Observable<ApiResponse<DoctorWorkload[]>> {
+    return this.http.get<ApiResponse<DoctorWorkload[]>>(`${this.baseUrl}/admin/work-schedules/workload`, { params: { date } });
   }
 
   deleteSchedule(id: number): Observable<ApiResponse<void>> {

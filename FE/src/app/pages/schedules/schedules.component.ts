@@ -7,7 +7,7 @@ import { ScheduleService } from '../../services/schedule.service';
 import { SpecialtyService } from '../../services/specialty.service';
 import { DoctorService } from '../../services/doctor.service';
 import { AuthService } from '../../services/auth.service';
-import { ExaminationRoom, StaffShift, StaffShiftRequest, WorkSchedule, WorkScheduleRequest } from '../../models/schedule.model';
+import { DoctorWorkload, ExaminationRoom, ShiftCoverage, StaffShift, StaffShiftRequest, WorkSchedule, WorkScheduleRequest } from '../../models/schedule.model';
 import { Specialty } from '../../models/specialty.model';
 import { toIsoDate, addDays } from '../../utils/date.utils';
 import { forkJoin, Observable, of, map, tap } from 'rxjs';
@@ -163,9 +163,38 @@ function lastOfMonth(date: Date): Date {
           </div>
           <div class="roster-summary">
             <span class="sum-chip sum-filled"><i class="bi bi-person-check-fill"></i> {{ rosterStats().filled }} ca đã xếp</span>
-            <span class="sum-chip sum-empty"><i class="bi bi-exclamation-circle-fill"></i> {{ rosterStats().empty }} ca còn trống</span>
+            <span class="sum-chip sum-empty"><i class="bi bi-exclamation-circle-fill"></i> {{ rosterStats().empty }} ô phòng còn trống</span>
+            @if (!isTech()) {
+              @if (coverageGapCount() > 0) {
+                <span class="sum-chip sum-empty"><i class="bi bi-shield-exclamation"></i> {{ coverageGapCount() }} ca chưa có bác sĩ trực</span>
+              } @else if (weekCoverage().length > 0) {
+                <span class="sum-chip sum-filled"><i class="bi bi-shield-check"></i> Đủ bác sĩ trực 24/24</span>
+              }
+            }
           </div>
         </div>
+
+        @if (!isTech() && weekCoverage().length > 0) {
+          <!-- Độ phủ 24/24 toàn phòng khám: mỗi ca của mỗi ngày phải có ít nhất 1 bác sĩ -->
+          <div class="coverage-strip">
+            <div class="coverage-title"><i class="bi bi-shield-check"></i> Trực 24/24 toàn phòng khám</div>
+            <div class="coverage-days">
+              @for (day of weekDays(); track day.iso) {
+                <div class="coverage-day" [class.is-today]="day.isToday">
+                  <span class="coverage-day-label">{{ day.weekday }} {{ day.short }}</span>
+                  @for (c of coverageOf(day.iso); track c.shiftType) {
+                    <button type="button" class="coverage-pill" [class.cov-ok]="c.covered" [class.cov-gap]="!c.covered"
+                            [class.cov-past]="day.isPast" [disabled]="c.covered || day.isPast || openingForm()"
+                            (click)="openCoverageGap(c)" [title]="coverageTitle(c)">
+                      <i class="bi" [ngClass]="c.covered ? 'bi-check-circle-fill' : 'bi-exclamation-triangle-fill'"></i>
+                      {{ c.shiftLabel }}
+                    </button>
+                  }
+                </div>
+              }
+            </div>
+          </div>
+        }
 
         @if (weekLoading()) {
           <div class="loading-state">
@@ -210,7 +239,7 @@ function lastOfMonth(date: Date): Date {
                               <span class="slot-shift">{{ shift.label }}</span>
                               <span class="slot-doctor">{{ s.personName }}</span>
                               <span class="slot-meta">
-                                {{ s.startTime.substring(0, 5) }}–{{ s.endTime.substring(0, 5) }}{{ isTech() ? '' : ' · ' + s.booked + '/' + s.max }}
+                                {{ timeRange(s) }}{{ isTech() ? '' : ' · ' + s.booked + '/' + s.max }}
                               </span>
                             </button>
                           }
@@ -244,9 +273,9 @@ function lastOfMonth(date: Date): Date {
           </div>
 
           <div class="roster-legend">
-            <span><i class="legend-dot shift-morning"></i> Ca sáng 07:30–12:00</span>
-            <span><i class="legend-dot shift-afternoon"></i> Ca chiều 13:30–17:30</span>
-            <span><i class="legend-dot shift-evening"></i> Ca tối 18:00–21:00</span>
+            @for (shift of shiftSlots; track shift.key) {
+              <span><i class="legend-dot" [ngClass]="shift.css"></i> Ca {{ shift.label.toLowerCase() }} {{ shift.start }}–{{ shift.end }}</span>
+            }
             <span><i class="legend-dot legend-empty"></i> Ô trống: bấm để xếp ca</span>
             <span><i class="bi bi-pencil-square"></i> Ca đã xếp: bấm để sửa</span>
             @if (isTech()) {
@@ -599,7 +628,7 @@ function lastOfMonth(date: Date): Date {
 
                 @if (batchResult()!.conflictMessages.length > 0) {
                   <div class="conflict-list-container">
-                    <h4 class="conflict-list-title"><i class="bi bi-info-circle-fill"></i> Chi tiết các ngày bị trùng lịch đã được bỏ qua:</h4>
+                    <h4 class="conflict-list-title"><i class="bi bi-info-circle-fill"></i> Chi tiết các ngày bị bỏ qua (trùng lịch hoặc vượt giới hạn giờ làm):</h4>
                     <ul class="conflict-ul">
                       @for (msg of batchResult()!.conflictMessages; track msg) {
                         <li><i class="bi bi-exclamation-circle text-amber"></i> {{ msg }}</li>
@@ -620,13 +649,18 @@ function lastOfMonth(date: Date): Date {
                   <div class="edit-info-box">
                     <i class="bi bi-info-circle-fill"></i>
                     <div>
-                      Đang sửa ca {{ editing.workDate | date:'dd/MM/yyyy' }} ({{ editing.startTime.substring(0, 5) }}–{{ editing.endTime.substring(0, 5) }})
+                      Đang sửa ca {{ editing.workDate | date:'dd/MM/yyyy' }} ({{ timeRange(editing) }})
                       tại {{ editing.roomNumber }}.
                       @if (!isTech()) {
                         Đã có <strong>{{ editing.booked }}</strong> lịch hẹn.
                       }
-                      @if (timeLocked()) {
+                      @if (isNightEntry(editing)) {
+                        <br />Ca Đêm chỉ đổi được <strong>bác sĩ, phòng, số bệnh nhân tối đa</strong>. Muốn đổi ngày hãy huỷ ca rồi xếp lại.
+                      } @else if (timeLocked()) {
                         <br />Ca đã có bệnh nhân đặt nên <strong>không đổi được ngày/giờ</strong>; đổi bác sĩ thì lịch hẹn chuyển sang bác sĩ mới.
+                      }
+                      @if (!isTech()) {
+                        <br />Bác sĩ nghỉ đột xuất: chọn bác sĩ khác ở ô bên dưới rồi lưu, ca vẫn có người trực.
                       }
                     </div>
                   </div>
@@ -649,7 +683,7 @@ function lastOfMonth(date: Date): Date {
                       @for (person of personList(); track person.id) {
                         @let busyRoom = personBusyRoom(person.id);
                         <option [ngValue]="person.id" [disabled]="!!busyRoom">
-                          {{ person.fullName }} ({{ person.sub }}){{ busyRoom ? ' — đang trực ' + busyRoom : '' }}
+                          {{ person.fullName }} ({{ person.sub }}){{ busyRoom ? ' — đang trực ' + busyRoom : '' }}{{ workloadNote(person.id) }}
                         </option>
                       }
                     </select>
@@ -667,6 +701,13 @@ function lastOfMonth(date: Date): Date {
                     </select>
                   </div>
                 </div>
+                @if (!isTech() && activePersonId && workloadOf(activePersonId); as wl) {
+                  <div class="workload-hint" [class.workload-full]="wl.hours >= wl.maxHours">
+                    <i class="bi bi-hourglass-split"></i>
+                    Tuần {{ wl.weekStart | date:'dd/MM' }}–{{ wl.weekEnd | date:'dd/MM' }}: đã xếp <strong>{{ wl.hours }}/{{ wl.maxHours }} giờ</strong>.
+                    Hệ thống chặn nếu vượt {{ wl.maxHours }} giờ/tuần, làm liên tục quá 12 giờ hoặc nghỉ chưa đủ 12 giờ giữa hai lần làm.
+                  </div>
+                }
                 @if (isTech() && activeRoomId && personList().length === 0) {
                   <div class="slot-warning">
                     <i class="bi bi-exclamation-triangle-fill"></i>
@@ -705,7 +746,7 @@ function lastOfMonth(date: Date): Date {
                                 [class.selected]="activeShiftKey() === st.key"
                                 [disabled]="st.state !== 'free' || timeLocked()"
                                 (click)="selectShift(st.key)">
-                          <strong>Ca {{ st.label }} · {{ st.start }}–{{ st.end }}</strong>
+                          <strong>Ca {{ st.label }} · {{ st.start }}–{{ st.end }}{{ st.end <= st.start ? ' hôm sau' : '' }}</strong>
                           <span>{{ st.note }}</span>
                         </button>
                       }
@@ -775,14 +816,23 @@ function lastOfMonth(date: Date): Date {
                 }
 
                 <div class="form-row">
-                  <div class="form-group flex-1">
-                    <label class="form-label required">Giờ bắt đầu</label>
-                    <input type="time" [(ngModel)]="activeStartTime" [disabled]="timeLocked()" class="form-control" required />
-                  </div>
-                  <div class="form-group flex-1">
-                    <label class="form-label required">Giờ kết thúc</label>
-                    <input type="time" [(ngModel)]="activeEndTime" [disabled]="timeLocked()" class="form-control" required />
-                  </div>
+                  @if (isTech()) {
+                    <div class="form-group flex-1">
+                      <label class="form-label required">Giờ bắt đầu</label>
+                      <input type="time" [(ngModel)]="activeStartTime" [disabled]="timeLocked()" class="form-control" required />
+                    </div>
+                    <div class="form-group flex-1">
+                      <label class="form-label required">Giờ kết thúc</label>
+                      <input type="time" [(ngModel)]="activeEndTime" [disabled]="timeLocked()" class="form-control" required />
+                    </div>
+                  } @else {
+                    <!-- Ca bác sĩ theo khung ca chuẩn khép kín 24/24: giờ tự điền, không sửa tay -->
+                    <div class="form-group flex-1">
+                      <label class="form-label">Giờ ca (theo khung chuẩn)</label>
+                      <input type="text" class="form-control" disabled
+                             [value]="activeShiftKey() === 'TỰ_DO' ? activeStartTime + ' – ' + activeEndTime + ' (giờ cũ)' : activeStartTime + ' – ' + activeEndTime + (activeEndTime <= activeStartTime ? ' hôm sau' : '')" />
+                    </div>
+                  }
                   @if (isTech()) {
                     <div class="form-group flex-1">
                       <label class="form-label">Ghi chú</label>
@@ -796,7 +846,12 @@ function lastOfMonth(date: Date): Date {
                   }
                 </div>
                 <div class="days-helper-text">
-                  <i class="bi bi-info-circle"></i> Sửa giờ bắt đầu / kết thúc nếu cần khung giờ khác 3 ca mặc định.
+                  <i class="bi bi-info-circle"></i>
+                  @if (isTech()) {
+                    Sửa giờ bắt đầu / kết thúc nếu cần khung giờ khác 3 ca mặc định.
+                  } @else {
+                    4 ca nối liền nhau phủ kín 24 giờ: Sáng 07:00–12:00, Chiều 12:00–17:00, Tối 17:00–22:00, Đêm 22:00–07:00 hôm sau. Ca Đêm không mở đặt lịch online.
+                  }
                 </div>
               </div>
 
@@ -1296,6 +1351,37 @@ function lastOfMonth(date: Date): Date {
     .slot-filled.shift-morning { background: #e0f2fe; color: #0369a1; border-color: #bae6fd; }
     .slot-filled.shift-afternoon { background: #fef3c7; color: #b45309; border-color: #fde68a; }
     .slot-filled.shift-evening { background: #f3e8ff; color: #7e22ce; border-color: #e9d5ff; }
+    .slot-filled.shift-night { background: #e0e7ff; color: #3730a3; border-color: #c7d2fe; }
+    .legend-dot.shift-night { background: #c7d2fe; }
+    .badge-shift-night { background: #e0e7ff; color: #3730a3; }
+
+    /* Độ phủ 24/24 */
+    .coverage-strip {
+      border: 1px solid var(--border-color, #e2e8f0);
+      border-radius: 10px;
+      padding: 0.6rem 0.75rem;
+      margin-bottom: 0.9rem;
+      background: #f8fafc;
+    }
+    .coverage-title { font-size: 0.8rem; font-weight: 700; color: #334155; margin-bottom: 0.45rem; display: flex; gap: 0.35rem; align-items: center; }
+    .coverage-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.4rem; }
+    .coverage-day { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.3rem; border-radius: 8px; }
+    .coverage-day.is-today { background: #eff6ff; }
+    .coverage-day-label { font-size: 0.72rem; font-weight: 700; color: #475569; text-align: center; }
+    .coverage-pill {
+      display: flex; align-items: center; gap: 0.3rem; justify-content: center;
+      font-size: 0.72rem; font-weight: 600; border-radius: 6px; padding: 0.2rem 0.3rem;
+      border: 1px solid transparent; cursor: default;
+    }
+    .coverage-pill.cov-ok { background: #dcfce7; color: #166534; border-color: #bbf7d0; }
+    .coverage-pill.cov-gap { background: #fee2e2; color: #b91c1c; border-color: #fecaca; cursor: pointer; }
+    .coverage-pill.cov-gap:hover:not(:disabled) { background: #fecaca; }
+    .coverage-pill.cov-past { opacity: 0.55; }
+    .workload-hint {
+      font-size: 0.8rem; color: #1e40af; background: #eff6ff; border: 1px solid #bfdbfe;
+      border-radius: 8px; padding: 0.5rem 0.7rem; margin-bottom: 0.9rem;
+    }
+    .workload-hint.workload-full { color: #b91c1c; background: #fef2f2; border-color: #fecaca; }
 
     .slot-empty {
       background: #ffffff;
@@ -2086,7 +2172,7 @@ export class SchedulesComponent implements OnInit {
     // Đếm số ô (phòng × ca) đã có người trực theo từng ngày
     const filledByDate = new Map<string, Set<string>>();
     for (const s of this.monthSchedules()) {
-      if (s.status === 'CANCELLED') continue;
+      if (s.status === 'CANCELLED' || this.isNightTail(s)) continue;
       const set = filledByDate.get(s.workDate) ?? new Set<string>();
       set.add(`${s.roomId}|${this.shiftKeyOf(s)}`);
       filledByDate.set(s.workDate, set);
@@ -2134,11 +2220,30 @@ export class SchedulesComponent implements OnInit {
   readonly formChecking = signal(false);
   private formRangeKey = '';
 
-  readonly shiftSlots = [
+  // Ca KTV giữ khung cũ; ca bác sĩ theo 4 khung nối liền nhau phủ kín 24 giờ (ca Đêm qua nửa đêm)
+  private readonly techShiftSlots = [
     { key: 'CA_SÁNG', label: 'Sáng', css: 'shift-morning', start: '07:30', end: '12:00' },
     { key: 'CA_CHIỀU', label: 'Chiều', css: 'shift-afternoon', start: '13:30', end: '17:30' },
     { key: 'CA_TỐI', label: 'Tối', css: 'shift-evening', start: '18:00', end: '21:00' }
   ];
+  private readonly doctorShiftSlots = [
+    { key: 'CA_SÁNG', label: 'Sáng', css: 'shift-morning', start: '07:00', end: '12:00' },
+    { key: 'CA_CHIỀU', label: 'Chiều', css: 'shift-afternoon', start: '12:00', end: '17:00' },
+    { key: 'CA_TỐI', label: 'Tối', css: 'shift-evening', start: '17:00', end: '22:00' },
+    { key: 'CA_ĐÊM', label: 'Đêm', css: 'shift-night', start: '22:00', end: '07:00' }
+  ];
+
+  get shiftSlots() {
+    return this.isTech() ? this.techShiftSlots : this.doctorShiftSlots;
+  }
+
+  // Độ phủ 24/24 của tuần đang xem (chỉ lịch bác sĩ)
+  readonly weekCoverage = signal<ShiftCoverage[]>([]);
+  readonly coverageGapCount = computed(() =>
+    this.weekCoverage().filter(c => !c.covered && c.date >= this.todayIso).length);
+  // Số giờ đã xếp trong tuần của ngày đang chọn trong form (doctorId -> giờ)
+  readonly formWorkload = signal<Map<number, DoctorWorkload>>(new Map());
+  private workloadWeekKey = '';
 
   readonly weekDays = computed(() => {
     const labels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
@@ -2168,7 +2273,7 @@ export class SchedulesComponent implements OnInit {
   private readonly rosterMap = computed(() => {
     const map = new Map<string, RosterEntry[]>();
     for (const s of this.weekSchedules()) {
-      if (s.status === 'CANCELLED') continue;
+      if (s.status === 'CANCELLED' || this.isNightTail(s)) continue;
       const key = `${s.roomId}|${s.workDate}|${this.shiftKeyOf(s)}`;
       const list = map.get(key);
       if (list) list.push(s); else map.set(key, [s]);
@@ -2187,7 +2292,7 @@ export class SchedulesComponent implements OnInit {
         }
       }
     }
-    const filled = this.weekSchedules().filter(s => s.status !== 'CANCELLED').length;
+    const filled = this.weekSchedules().filter(s => s.status !== 'CANCELLED' && !this.isNightTail(s)).length;
     return { filled, empty };
   });
 
@@ -2279,6 +2384,8 @@ export class SchedulesComponent implements OnInit {
   activeNotes = '';
 
   readonly batchResult = signal<BatchResult | null>(null);
+  // Ngày giờ của ca đang sửa lúc mở form: không đổi thì gửi lại đúng giờ gốc (vd. 23:59:59 của ca Đêm)
+  private editFormTimes: { date: string; start: string; end: string } | null = null;
 
   readonly listStats = computed(() => {
     const active = this.schedules().filter(s => s.status !== 'CANCELLED');
@@ -2464,6 +2571,7 @@ export class SchedulesComponent implements OnInit {
     this.selectedDates = this.selectedDates.includes(iso)
       ? this.selectedDates.filter(d => d !== iso)
       : [...this.selectedDates, iso].sort();
+    this.loadFormWorkload();
   }
 
   selectFreeDates(weekdaysOnly: boolean): void {
@@ -2485,7 +2593,23 @@ export class SchedulesComponent implements OnInit {
   // Ca bác sĩ đã có bệnh nhân đặt thì không đổi được ngày/giờ (backend cũng chặn)
   timeLocked(): boolean {
     const editing = this.editingEntry();
-    return !!editing && editing.booked > 0;
+    return !!editing && (editing.booked > 0 || this.isNightEntry(editing));
+  }
+
+  // Ca Đêm lưu 2 bản ghi: 22:00–24:00 ngày D và 00:00–07:00 ngày D+1; bảng phân ca chỉ hiện nửa đầu
+  isNightEntry(s: RosterEntry): boolean {
+    return !this.isTech() && (s.shiftType === 'CA_ĐÊM' || s.startTime.startsWith('22:00') && s.endTime >= '23:59');
+  }
+
+  private isNightTail(s: RosterEntry): boolean {
+    return !this.isTech() && s.startTime.startsWith('00:00') && (s.shiftType === 'CA_ĐÊM' || s.endTime.startsWith('07:00'));
+  }
+
+  // Giờ hiển thị của một ca: ca Đêm hiện đủ 22:00–07:00, đoạn kết thúc 23:59:59 hiện là 24:00
+  timeRange(s: RosterEntry): string {
+    if (this.isNightEntry(s) && s.startTime.startsWith('22:00')) return '22:00–07:00';
+    const end = s.endTime >= '23:59' ? '24:00' : s.endTime.substring(0, 5);
+    return `${s.startTime.substring(0, 5)}–${end}`;
   }
 
   openEditModal(entry: RosterEntry): void {
@@ -2495,8 +2619,13 @@ export class SchedulesComponent implements OnInit {
       this.activeRoomId = entry.roomId;
       this.activePersonId = entry.personId;
       this.activeWorkDate = entry.workDate;
-      this.activeStartTime = entry.startTime.substring(0, 5);
-      this.activeEndTime = entry.endTime.substring(0, 5);
+      if (this.isNightEntry(entry)) {
+        this.selectShift('CA_ĐÊM');
+      } else {
+        this.activeStartTime = entry.startTime.substring(0, 5);
+        this.activeEndTime = entry.endTime.substring(0, 5);
+      }
+      this.editFormTimes = { date: this.activeWorkDate, start: this.activeStartTime, end: this.activeEndTime };
       this.activeMaxPatients = entry.max || 20;
       this.activeNotes = entry.notes ?? '';
       this.formRangeKey = '';
@@ -2509,6 +2638,7 @@ export class SchedulesComponent implements OnInit {
     const reqId = ++this.weekReqSeq;
     this.weekLoading.set(true);
     const days = this.weekDays();
+    this.loadWeekCoverage();
     this.fetchEntries(days[0].iso, days[6].iso).subscribe({
       next: entries => {
         if (reqId !== this.weekReqSeq || kind !== this.kind()) return;
@@ -2521,6 +2651,68 @@ export class SchedulesComponent implements OnInit {
         this.weekLoading.set(false);
       }
     });
+  }
+
+  // Độ phủ 24/24 của tuần đang xem: ca nào trên toàn phòng khám chưa có bác sĩ
+  private loadWeekCoverage(): void {
+    if (this.isTech() || !this.isAdmin()) {
+      this.weekCoverage.set([]);
+      return;
+    }
+    const days = this.weekDays();
+    const week = days[0].iso;
+    this.scheduleService.getCoverage(days[0].iso, days[6].iso).subscribe({
+      next: res => {
+        if (week === this.weekDays()[0].iso && !this.isTech()) this.weekCoverage.set(res.data || []);
+      },
+      error: () => this.weekCoverage.set([])
+    });
+  }
+
+  coverageOf(date: string): ShiftCoverage[] {
+    return this.weekCoverage().filter(c => c.date === date);
+  }
+
+  coverageTitle(c: ShiftCoverage): string {
+    const time = `${c.startTime.substring(0, 5)}–${c.endTime.substring(0, 5)}`;
+    if (c.covered) return `Ca ${c.shiftLabel} ${time}: ${c.doctorNames.join(', ')}`;
+    const who = c.doctorNames.length ? ` (đang có: ${c.doctorNames.join(', ')})` : '';
+    return `Ca ${c.shiftLabel} ${time} còn trống ${c.gaps.join(', ')}${who}. Bấm để xếp bác sĩ`;
+  }
+
+  // Bấm ca đỏ: mở form xếp ca đúng ngày + ca đó, chọn sẵn phòng khám đầu tiên còn trống ca này
+  openCoverageGap(c: ShiftCoverage): void {
+    const room = this.rooms().find(r => this.slotEntries(r.id, c.date, c.shiftType).length === 0) ?? this.rooms()[0];
+    if (!room) return;
+    this.openSlot(room.id, c.date, c.shiftType);
+  }
+
+  // Giờ đã xếp trong tuần của ngày đang chọn ở form (để admin thấy trước, backend vẫn chặn khi vượt)
+  private loadFormWorkload(): void {
+    if (this.isTech() || !this.isAdmin()) return;
+    const date = this.scheduleMode === 'SINGLE' ? this.activeWorkDate : (this.selectedDates[0] ?? this.formMonthStart);
+    if (!date) return;
+    const monday = toIsoDate(mondayOf(new Date(date + 'T00:00:00')));
+    if (monday === this.workloadWeekKey) return;
+    this.workloadWeekKey = monday;
+    this.scheduleService.getWeeklyWorkload(date).subscribe({
+      next: res => {
+        if (this.workloadWeekKey !== monday) return;
+        this.formWorkload.set(new Map((res.data || []).map(w => [w.doctorId, w])));
+      },
+      error: () => this.formWorkload.set(new Map())
+    });
+  }
+
+  workloadOf(doctorId: number | null): DoctorWorkload | null {
+    if (doctorId == null || this.isTech()) return null;
+    return this.formWorkload().get(doctorId) ?? null;
+  }
+
+  workloadNote(doctorId: number): string {
+    const wl = this.workloadOf(doctorId);
+    if (!wl) return '';
+    return wl.hours >= wl.maxHours ? ` — đã đủ ${wl.maxHours}h tuần này` : ` — ${wl.hours}/${wl.maxHours}h tuần này`;
   }
 
   shiftWeek(offset: number): void {
@@ -2583,6 +2775,7 @@ export class SchedulesComponent implements OnInit {
   onWorkDateChange(date: string): void {
     this.activeWorkDate = date;
     this.loadFormSchedules();
+    this.loadFormWorkload();
   }
 
   // Ngày / tháng của form nằm ngoài tuần đang xem thì tải riêng ca trực của khoảng đó để biết ca nào trống / ai đang bận
@@ -2635,6 +2828,8 @@ export class SchedulesComponent implements OnInit {
 
   private overlapsOn(date: string, start: string, end: string, match: (s: RosterEntry) => boolean): RosterEntry[] {
     if (!date || !start || !end) return NO_ENTRIES;
+    // Ca qua nửa đêm (Đêm 22:00–07:00): xét phần trước nửa đêm của ngày đó (nửa sau thuộc ngày hôm sau)
+    if (end <= start) end = '24:00';
     const editingId = this.editingEntry()?.id;
     return (this.formSchedules() ?? this.weekSchedules()).filter(s =>
       s.status !== 'CANCELLED'
@@ -2671,7 +2866,8 @@ export class SchedulesComponent implements OnInit {
   private shiftKeyOf(s: RosterEntry): string {
     if (this.shiftSlots.some(slot => slot.key === s.shiftType)) return s.shiftType;
     const hour = Number(s.startTime.substring(0, 2));
-    return hour < 12 ? 'CA_SÁNG' : hour < 18 ? 'CA_CHIỀU' : 'CA_TỐI';
+    if (this.isTech()) return hour < 12 ? 'CA_SÁNG' : hour < 18 ? 'CA_CHIỀU' : 'CA_TỐI';
+    return hour < 12 ? 'CA_SÁNG' : hour < 17 ? 'CA_CHIỀU' : hour < 22 ? 'CA_TỐI' : 'CA_ĐÊM';
   }
 
   // Sau khi thêm / sửa / huỷ / xoá ca: tải lại bảng phân ca, và danh sách nếu đang xem danh sách
@@ -2775,6 +2971,8 @@ export class SchedulesComponent implements OnInit {
   private showAddForm(prefill?: { roomId: number; date: string; shiftKey: string }): void {
     this.batchResult.set(null);
     this.editingEntry.set(null);
+    this.editFormTimes = null;
+    this.workloadWeekKey = '';
     this.selectedDates = [];
     this.activeRoomId = this.rooms()[0]?.id ?? null;
     this.activePersonId = this.personList()[0]?.id ?? null;
@@ -2805,6 +3003,7 @@ export class SchedulesComponent implements OnInit {
       this.loadFormSchedules();
     }
 
+    this.loadFormWorkload();
     this.showModal.set(true);
   }
 
@@ -2822,7 +3021,9 @@ export class SchedulesComponent implements OnInit {
   isFormValid(): boolean {
     if (!this.activePersonId || !this.activeRoomId) return false;
     if (!this.isTech() && this.activeMaxPatients <= 0) return false;
-    if (!this.activeStartTime || !this.activeEndTime || this.activeStartTime >= this.activeEndTime) return false;
+    if (!this.activeStartTime || !this.activeEndTime) return false;
+    // Chỉ ca Đêm của bác sĩ được kết thúc sau nửa đêm
+    if (this.activeStartTime >= this.activeEndTime && !(!this.isTech() && this.activeShiftKey() === 'CA_ĐÊM')) return false;
     return this.scheduleMode === 'SINGLE' ? !!this.activeWorkDate : this.selectedFreeDates().length > 0;
   }
 
@@ -2872,12 +3073,18 @@ export class SchedulesComponent implements OnInit {
 
   // Tạo / sửa 1 ca: ca bác sĩ gửi kèm số bệnh nhân tối đa, ca KTV gửi kèm ghi chú
   private saveSingle$(editing: RosterEntry | null): Observable<RosterEntry> {
-    const base = {
-      workDate: this.activeWorkDate,
-      shiftType: this.activeShiftKey(),
-      startTime: this.activeStartTime,
-      endTime: this.activeEndTime
-    };
+    const unchanged = !!editing && !!this.editFormTimes
+      && this.editFormTimes.date === this.activeWorkDate
+      && this.editFormTimes.start === this.activeStartTime
+      && this.editFormTimes.end === this.activeEndTime;
+    const base = unchanged
+      ? { workDate: editing!.workDate, shiftType: editing!.shiftType, startTime: editing!.startTime, endTime: editing!.endTime }
+      : {
+        workDate: this.activeWorkDate,
+        shiftType: this.activeShiftKey(),
+        startTime: this.activeStartTime,
+        endTime: this.activeEndTime
+      };
     if (this.isTech()) {
       const request: StaffShiftRequest = {
         ...base, employeeId: this.activePersonId!, roomId: this.activeRoomId!, notes: this.activeNotes.trim() || undefined
@@ -2950,6 +3157,7 @@ export class SchedulesComponent implements OnInit {
   getShiftBadgeClass(shift: string): string {
     if (shift.includes('SÁNG')) return 'badge-shift-morning';
     if (shift.includes('CHIỀU')) return 'badge-shift-afternoon';
+    if (shift.includes('ĐÊM')) return 'badge-shift-night';
     return 'badge-shift-evening';
   }
 

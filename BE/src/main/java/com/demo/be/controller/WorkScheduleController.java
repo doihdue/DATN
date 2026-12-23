@@ -4,6 +4,8 @@ import com.demo.be.dto.request.BatchWorkScheduleRequest;
 import com.demo.be.dto.request.WorkScheduleRequest;
 import com.demo.be.dto.response.ApiResponse;
 import com.demo.be.dto.response.BatchWorkScheduleResponse;
+import com.demo.be.dto.response.DoctorWorkloadResponse;
+import com.demo.be.dto.response.ShiftCoverageResponse;
 import com.demo.be.dto.response.ExaminationRoomResponse;
 import com.demo.be.dto.response.WorkScheduleResponse;
 import com.demo.be.service.WorkScheduleService;
@@ -52,6 +54,27 @@ public class WorkScheduleController {
     public ResponseEntity<ApiResponse<List<ExaminationRoomResponse>>> getAllRooms() {
         List<ExaminationRoomResponse> rooms = workScheduleService.getAllExaminationRooms();
         return ResponseEntity.ok(ApiResponse.success(rooms, "Lấy danh sách phòng khám thành công"));
+    }
+
+    // Độ phủ ca trực 24/24: từng ca (Sáng, Chiều, Tối, Đêm) của từng ngày có bác sĩ trực kín hay chưa
+    @GetMapping("/admin/work-schedules/coverage")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<List<ShiftCoverageResponse>>> getCoverage(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(workScheduleService.getCoverage(startDate, endDate),
+                "Lấy độ phủ ca trực thành công"));
+    }
+
+    // Số giờ đã xếp của từng bác sĩ trong tuần chứa ngày date (giới hạn 48 giờ/tuần)
+    @GetMapping("/admin/work-schedules/workload")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<List<DoctorWorkloadResponse>>> getWeeklyWorkload(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date
+    ) {
+        return ResponseEntity.ok(ApiResponse.success(workScheduleService.getWeeklyWorkload(date),
+                "Lấy số giờ làm trong tuần thành công"));
     }
 
     @PostMapping("/admin/work-schedules")

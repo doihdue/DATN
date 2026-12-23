@@ -7,7 +7,9 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import com.demo.be.schedule.BusinessDay;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -17,19 +19,31 @@ public interface QueueTicketRepository extends JpaRepository<QueueTicket, Long> 
 
     Optional<QueueTicket> findByTicketNumberAndTicketDate(String ticketNumber, LocalDate ticketDate);
 
-    // Hàng đợi của phòng trong ngày, sắp theo điểm ưu tiên rồi giờ check-in
+    // Hàng đợi của phòng trong ngày làm việc, sắp theo điểm ưu tiên rồi giờ check-in.
+    // Ngày làm việc bắt đầu 07:00: vé lấy sau nửa đêm (00:00–06:59) xếp sau vé lấy trước nửa đêm của ca Đêm
+    default List<QueueTicket> findRoomQueue(LocalDate ticketDate, Long roomId) {
+        return findRoomQueueOrdered(ticketDate, roomId, BusinessDay.START);
+    }
+
+    default List<QueueTicket> findRoomQueueByStatus(LocalDate ticketDate, Long roomId, String status) {
+        return findRoomQueueByStatusOrdered(ticketDate, roomId, status, BusinessDay.START);
+    }
+
     @Query("SELECT q FROM QueueTicket q " +
            "WHERE q.ticketDate = :ticketDate AND q.examinationRoom.id = :roomId " +
-           "ORDER BY q.priorityScore DESC, q.checkInTime ASC")
-    List<QueueTicket> findRoomQueue(@Param("ticketDate") LocalDate ticketDate, @Param("roomId") Long roomId);
+           "ORDER BY q.priorityScore DESC, CASE WHEN q.checkInTime < :dayStart THEN 1 ELSE 0 END ASC, q.checkInTime ASC")
+    List<QueueTicket> findRoomQueueOrdered(@Param("ticketDate") LocalDate ticketDate,
+                                           @Param("roomId") Long roomId,
+                                           @Param("dayStart") LocalTime dayStart);
 
     @Query("SELECT q FROM QueueTicket q " +
            "WHERE q.ticketDate = :ticketDate AND q.examinationRoom.id = :roomId AND q.status = :status " +
-           "ORDER BY q.priorityScore DESC, q.checkInTime ASC")
-    List<QueueTicket> findRoomQueueByStatus(
+           "ORDER BY q.priorityScore DESC, CASE WHEN q.checkInTime < :dayStart THEN 1 ELSE 0 END ASC, q.checkInTime ASC")
+    List<QueueTicket> findRoomQueueByStatusOrdered(
             @Param("ticketDate") LocalDate ticketDate,
             @Param("roomId") Long roomId,
-            @Param("status") String status
+            @Param("status") String status,
+            @Param("dayStart") LocalTime dayStart
     );
 
     List<QueueTicket> findByTicketDateAndStatus(LocalDate ticketDate, String status);
@@ -57,7 +71,7 @@ public interface QueueTicketRepository extends JpaRepository<QueueTicket, Long> 
             @Param("checkInTime") java.time.LocalTime checkInTime
     );
 
-    List<QueueTicket> findTop20ByTicketDateOrderByCheckInTimeDesc(LocalDate ticketDate);
+    List<QueueTicket> findTop20ByTicketDateOrderByIdDesc(LocalDate ticketDate);
 
     // Vé còn hiệu lực (chưa khám xong / chưa huỷ) của bệnh nhân trong ngày
     @Query("SELECT q FROM QueueTicket q " +

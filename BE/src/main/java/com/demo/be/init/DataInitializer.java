@@ -11,6 +11,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.demo.be.schedule.ShiftTemplate;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -59,7 +60,7 @@ public class DataInitializer implements CommandLineRunner {
 
         // Đóng vé / chỉ định dang dở của những ngày trước (kể cả dữ liệu mẫu tạo ở các lần chạy trước),
         // để dữ liệu mẫu tạo cho hôm nay không chồng lên việc tồn của ngày cũ
-        endOfDayScheduler.closeBefore(LocalDate.now());
+        endOfDayScheduler.closeBefore(com.demo.be.schedule.BusinessDay.today());
 
         // 1. Tạo các vai trò (Roles)
         Role adminRole = createRoleIfNotFound("ROLE_ADMIN", "Quản trị viên toàn hệ thống");
@@ -339,37 +340,47 @@ public class DataInitializer implements CommandLineRunner {
         log.info("==> Dữ liệu mẫu phong phú đã được khởi tạo thành công 100%!");
     }
 
+    /**
+     * Lịch trực mẫu theo 4 khung ca khép kín (Sáng 7–12, Chiều 12–17, Tối 17–22, Đêm 22–7).
+     * Mỗi bác sĩ đi theo vòng 7 ngày: Đêm → Nghỉ → Sáng → Sáng+Chiều → Sáng+Chiều → Chiều+Tối → Nghỉ,
+     * lệch nhau 1 ngày giữa 7 bác sĩ. Nhờ vậy mỗi ngày luôn có 3 bác sĩ ca Sáng, 3 ca Chiều, 1 ca Tối, 1 ca Đêm
+     * (đủ người trực 24/24), mỗi bác sĩ 44 giờ/tuần, làm liên tục tối đa 10 giờ và nghỉ ít nhất 12 giờ giữa hai lần làm.
+     */
     private void seedRichWorkSchedulesIfEmpty(
             Doctor dHung, Doctor dHoa, Doctor dLong, Doctor dDuc, Doctor dThuy, Doctor dDung, Doctor dYen,
             ExaminationRoom r101, ExaminationRoom r102, ExaminationRoom r103,
             ExaminationRoom r201, ExaminationRoom r202, ExaminationRoom r203, ExaminationRoom r301
     ) {
+        Doctor[] doctors = {dHung, dHoa, dLong, dDuc, dThuy, dDung, dYen};
+        ExaminationRoom[] rooms = {r101, r102, r201, r103, r202, r203, r301};
+        // Mỗi phần tử: các ca trong ngày của vòng 7 ngày
+        ShiftTemplate[][] rotation = {
+                {ShiftTemplate.DEM},
+                {},
+                {ShiftTemplate.SANG},
+                {ShiftTemplate.SANG, ShiftTemplate.CHIEU},
+                {ShiftTemplate.SANG, ShiftTemplate.CHIEU},
+                {ShiftTemplate.CHIEU, ShiftTemplate.TOI},
+                {}
+        };
         LocalDate today = LocalDate.now();
 
         // Tạo lịch từ hôm qua, hôm nay đến 7 ngày tới
         for (int i = -1; i <= 7; i++) {
             LocalDate d = today.plusDays(i);
-
-            // Ca Sáng
-            createScheduleIfNotFound(dHung, r101, d, "CA_SÁNG", LocalTime.of(7, 30), LocalTime.of(12, 0), 20, i == 0 ? 16 : 8, i == 0 ? "AVAILABLE" : "AVAILABLE");
-            createScheduleIfNotFound(dHoa, r102, d, "CA_SÁNG", LocalTime.of(7, 30), LocalTime.of(12, 0), 18, i == 0 ? 18 : 12, i == 0 ? "FULL" : "AVAILABLE");
-            createScheduleIfNotFound(dLong, r201, d, "CA_SÁNG", LocalTime.of(8, 0), LocalTime.of(12, 0), 25, i == 0 ? 10 : 5, "AVAILABLE");
-            createScheduleIfNotFound(dDuc, r103, d, "CA_SÁNG", LocalTime.of(7, 30), LocalTime.of(11, 30), 15, i == 0 ? 6 : 4, "AVAILABLE");
-
-            // Ca Chiều
-            createScheduleIfNotFound(dHung, r101, d, "CA_CHIỀU", LocalTime.of(13, 30), LocalTime.of(17, 30), 20, i == 0 ? 12 : 2, "AVAILABLE");
-            createScheduleIfNotFound(dThuy, r202, d, "CA_CHIỀU", LocalTime.of(13, 30), LocalTime.of(17, 0), 15, i == 0 ? 9 : 3, "AVAILABLE");
-            createScheduleIfNotFound(dDung, r203, d, "CA_CHIỀU", LocalTime.of(13, 30), LocalTime.of(17, 30), 12, i == 0 ? 7 : 0, "AVAILABLE");
-            createScheduleIfNotFound(dYen, r301, d, "CA_CHIỀU", LocalTime.of(14, 0), LocalTime.of(18, 0), 16, i == 0 ? 11 : 1, "AVAILABLE");
-
-            // Ca Tối (thứ 2, 4, 6)
-            int dayOfWeek = d.getDayOfWeek().getValue();
-            if (dayOfWeek == 1 || dayOfWeek == 3 || dayOfWeek == 5) {
-                createScheduleIfNotFound(dHung, r101, d, "CA_TỐI", LocalTime.of(18, 0), LocalTime.of(21, 0), 12, i == 0 ? 5 : 0, "AVAILABLE");
-                createScheduleIfNotFound(dHoa, r102, d, "CA_TỐI", LocalTime.of(18, 0), LocalTime.of(21, 0), 10, i == 0 ? 4 : 0, "AVAILABLE");
+            for (int k = 0; k < doctors.length; k++) {
+                int pos = (int) Math.floorMod(d.toEpochDay() + k, 7L);
+                for (ShiftTemplate template : rotation[pos]) {
+                    int max = template == ShiftTemplate.DEM ? 10 : 20;
+                    int booked = template == ShiftTemplate.DEM ? 0 : (i == 0 ? 6 : (i > 0 ? 2 : 0));
+                    for (ShiftTemplate.Segment segment : template.segments(d)) {
+                        createScheduleIfNotFound(doctors[k], rooms[k], segment.date(), template.code(),
+                                segment.start(), segment.end(), max, booked, "AVAILABLE");
+                    }
+                }
             }
         }
-        log.info("-> Đã khởi tạo đầy đủ ca trực cho 7 bác sĩ trên 7 phòng khám xuyên suốt 9 ngày!");
+        log.info("-> Đã kiểm tra lịch trực mẫu 4 ca khép kín cho 7 bác sĩ trong 9 ngày");
     }
 
     private void createScheduleIfNotFound(
@@ -384,10 +395,10 @@ public class DataInitializer implements CommandLineRunner {
             String status
     ) {
         if (!allPresent(doctor, room)) return;
-        boolean exists = workScheduleRepository.findDoctorSchedules(doctor.getId(), date, date)
-                .stream()
-                .anyMatch(s -> s.getStartTime().equals(start));
-        if (!exists) {
+        // Bỏ qua nếu bác sĩ hoặc phòng đã có ca giao với khung giờ này (kể cả lịch theo giờ cũ 07:30–12:00...)
+        boolean doctorBusy = workScheduleRepository.hasDoctorConflict(doctor.getId(), date, start, end, null);
+        boolean roomBusy = workScheduleRepository.hasRoomConflict(room.getId(), date, start, end, null);
+        if (!doctorBusy && !roomBusy) {
             WorkSchedule ws = WorkSchedule.builder()
                     .doctor(doctor)
                     .examinationRoom(room)

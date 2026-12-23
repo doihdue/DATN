@@ -31,7 +31,8 @@ class EndOfDaySchedulerTest {
 
         scheduler.closeBefore(today);
 
-        verify(labOrderRepository).cancelUnfinishedBefore(LocalDateTime.of(2026, 12, 20, 0, 0));
+        // Ngày làm việc bắt đầu 07:00: chỉ định trước 07:00 sáng nay thuộc ngày làm việc hôm trước
+        verify(labOrderRepository).cancelUnfinishedBefore(LocalDateTime.of(2026, 12, 20, 7, 0));
         verify(queueTicketRepository).cancelUnfinishedBefore(eq(today), eq(EndOfDayScheduler.UNFINISHED_TICKET_STATUSES));
     }
 
